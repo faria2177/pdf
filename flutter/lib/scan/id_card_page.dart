@@ -526,6 +526,7 @@ class _IdCardPageState extends State<IdCardPage> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: OutlinedButton.icon(
+                      style: _compact,
                       onPressed: _front == null ? null : () => _export('jpg'),
                       icon: const Icon(Icons.image_outlined),
                       label: const Text('JPG', maxLines: 1, softWrap: false),
@@ -533,11 +534,23 @@ class _IdCardPageState extends State<IdCardPage> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    flex: 2,
+                    child: OutlinedButton.icon(
+                      style: _compact,
+                      onPressed: _front == null ? null : _openFilters,
+                      icon: const Icon(Icons.workspaces_outline),
+                      label: const Text('Filter', maxLines: 1, softWrap: false),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
                     child: FilledButton.icon(
+                      style: _compact,
                       onPressed: _front == null ? () => _capture(true) : () => _export('pdf'),
                       icon: Icon(_front == null ? Icons.document_scanner : Icons.picture_as_pdf),
-                      label: Text(_front == null ? 'Scan front' : 'Save PDF', maxLines: 1, softWrap: false),
+                      label: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(_front == null ? 'Scan front' : 'Save PDF', maxLines: 1, softWrap: false),
+                      ),
                     ),
                   ),
                 ],
@@ -547,6 +560,96 @@ class _IdCardPageState extends State<IdCardPage> {
         ),
       ),
     );
+  }
+
+  static final ButtonStyle _compact = ButtonStyle(
+    padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 8)),
+    visualDensity: VisualDensity.compact,
+    minimumSize: const WidgetStatePropertyAll(Size(0, 48)),
+  );
+
+  /// Filter picker: a live preview of the front side in every filter.
+  Future<void> _openFilters() async {
+    final front = _front;
+    if (front == null) return;
+    final previews = <ScanFilter, Future<ui.Image>>{
+      for (final f in ScanFilter.values) f: renderScanImage(front, maxSide: 320, filter: f),
+    };
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, sheetSet) {
+          final scheme = Theme.of(context).colorScheme;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(0, 0, 0, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                    child: Text('Filter · applies to both sides', style: Theme.of(context).textTheme.titleMedium),
+                  ),
+                  SizedBox(
+                    height: 128,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      itemCount: ScanFilter.values.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 10),
+                      itemBuilder: (context, i) {
+                        final f = ScanFilter.values[i];
+                        final on = _filter == f;
+                        return GestureDetector(
+                          onTap: () => _sset(sheetSet, () => _filter = f),
+                          child: SizedBox(
+                            width: 112,
+                            child: Column(
+                              children: [
+                                Container(
+                                  height: 92,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: on ? scheme.primary : scheme.outlineVariant, width: on ? 3 : 1),
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: FutureBuilder<ui.Image>(
+                                    future: previews[f],
+                                    builder: (context, snap) => snap.hasData
+                                        ? RawImage(image: snap.data, fit: BoxFit.cover, width: 112, height: 92)
+                                        : const Center(child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  f.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: on ? FontWeight.w700 : FontWeight.w400,
+                                    color: on ? scheme.primary : null,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    for (final f in previews.values) {
+      f.then((img) => img.dispose(), onError: (_) {});
+    }
   }
 
   /// Rebuilds the page (and the open settings sheet) after a change.
