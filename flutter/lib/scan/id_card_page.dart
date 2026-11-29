@@ -1,11 +1,17 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../pages/home_page.dart' show openPdfInViewer;
 import '../services/file_service.dart';
+import '../services/mrz.dart';
+import '../services/ocr_service.dart';
 import '../services/recent_store.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/tool_widgets.dart';
@@ -467,6 +473,11 @@ class _IdCardPageState extends State<IdCardPage> {
           title: const Text('ID Card'),
           actions: [
             IconButton(
+              tooltip: 'Read card details (name, NID no, date of birth)',
+              icon: const Icon(Icons.badge_outlined),
+              onPressed: _front == null ? null : _readDetails,
+            ),
+            IconButton(
               tooltip: 'Card type, layout, filter, page & watermark',
               icon: const Icon(Icons.settings),
               onPressed: _openSettings,
@@ -650,6 +661,133 @@ class _IdCardPageState extends State<IdCardPage> {
     for (final f in previews.values) {
       f.then((img) => img.dispose(), onError: (_) {});
     }
+  }
+
+  /// Reads name, ID number and dates from the card: the machine-readable
+  /// lines on the back (exact, with check digits) and the printed front.
+  Future<void> _readDetails() async {
+    final (_, model) = await OcrService.loadPrefs();
+    if (!mounted) return;
+    if ((await OcrService.missing(['eng'], model)).isNotEmpty) {
+      if (!mounted) return;
+      if (!await confirm(context, 'Reading the card needs the English text-recognition data (a few MB, downloaded once).',
+          ok: 'Download', title: 'Read card details')) {
+        return;
+      }
+      if (!mounted) return;
+      final ok = await withProgress(context, 'Downloading English data…', () async {
+        await OcrService.download('eng', model);
+        return true;
+      });
+      if (ok != true || !mounted) return;
+    }
+    final result = await withProgress(context, 'Reading the card…', () async {
+      final tmp = await getTemporaryDirectory();
+      final dir = Directory(p.join(tmp.path, 'card_ocr_${DateTime.now().microsecondsSinceEpoch}'))..createSync();
+      final images = <String>[];
+      Future<void> addSide(ScanImage? side, {Rect? part}) async {
+        if (side == null) return;
+        final img = await renderScanImage(ScanImage(side.path, turns: side.turns, crop: side.crop, filter: ScanFilter.gray), maxSide: 2400);
+        ui.Image use = img;
+        if (part != null) {
+          // the machine-readable lines, enlarged
+          final rec = ui.PictureRecorder();
+          final src = Rect.fromLTWH(part.left * img.width, part.top * img.height, part.width * img.width, part.height * img.height);
+          final scale = math.min(2.0, 2400 / src.width);
+          final dst = Rect.fromLTWH(0, 0, src.width * scale, src.height * scale);
+          Canvas(rec).drawImageRect(img, src, dst, Paint()..filterQuality = FilterQuality.high);
+          use = await rec.endRecording().toImage(dst.width.round(), dst.height.round());
+          img.dispose();
+        }
+        final jpeg = await imageToJpeg(use, 92);
+        use.dispose();
+        final path = p.join(dir.path, 'side_${images.length}.jpg');
+        await File(path).writeAsBytes(jpeg, flush: true);
+        images.add(path);
+      }
+
+      await addSide(_front);
+      await addSide(_back);
+      await addSide(_back ?? _front, part: const Rect.fromLTWH(0, .55, 1, .45));
+      try {
+        final texts = await OcrService.toText(images: images, languages: const ['eng'], model: model, dpi: 300);
+        return [for (final t in texts) t.text];
+      } finally {
+        OcrService.cleanup(images);
+      }
+    });
+    if (result == null || !mounted) return;
+    final all = result.join('\n');
+    final mrz = parseMrz(result.length > 2 ? '${result[2]}\n${result[1]}' : all) ?? parseMrz(all);
+    final front = parseNidFront(result.first);
+    final fields = <(String, String)>[
+      if ((mrz?.fullName ?? front.nameEn ?? '').isNotEmpty) ('Name', mrz?.fullName ?? front.nameEn!),
+      if ((mrz?.documentNumber ?? front.nid ?? '').isNotEmpty) (mrz?.country == 'BGD' || front.nid != null ? 'NID No' : 'Document No', mrz?.documentNumber ?? front.nid!),
+      if ((mrz?.birthText ?? '').isNotEmpty || front.birth != null) ('Date of birth', (mrz?.birthText ?? '').isNotEmpty ? mrz!.birthText : front.birth!),
+      if ((mrz?.sexText ?? '').isNotEmpty) ('Sex', mrz!.sexText),
+      if ((mrz?.expiryText ?? '').isNotEmpty) ('Valid until', mrz!.expiryText),
+      if ((mrz?.nationality ?? '').isNotEmpty) ('Nationality', mrz!.nationality),
+    ];
+    if (fields.isEmpty) {
+      toast(context, "Couldn't read the card. Scan it sharp and straight, with the back side for the machine-readable lines.");
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) {
+        final scheme = Theme.of(sheet).colorScheme;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Card details', style: Theme.of(sheet).textTheme.titleMedium),
+                const SizedBox(height: 4),
+                Text(
+                  mrz == null
+                      ? 'Read from the printed text — please check every value.'
+                      : mrz.checksOk
+                          ? 'Read from the machine-readable lines; check digits match.'
+                          : 'Some check digits do not match — a character may be misread. Please check.',
+                  style: TextStyle(fontSize: 12.5, color: mrz != null && mrz.checksOk ? scheme.primary : scheme.error),
+                ),
+                const SizedBox(height: 8),
+                for (final (label, value) in fields)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(label, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                    subtitle: SelectableText(value, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                    trailing: IconButton(
+                      tooltip: 'Copy',
+                      icon: const Icon(Icons.copy, size: 20),
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: value));
+                        toast(sheet, '$label copied');
+                      },
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    icon: const Icon(Icons.copy_all),
+                    label: const Text('Copy all'),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: [for (final (l, v) in fields) '$l: $v'].join('\n')));
+                      toast(sheet, 'Details copied');
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   /// Rebuilds the page (and the open settings sheet) after a change.

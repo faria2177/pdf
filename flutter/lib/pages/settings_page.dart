@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services/recent_store.dart';
+import '../services/text_index.dart';
 import '../services/theme_controller.dart';
 import '../widgets/dialogs.dart';
 
@@ -54,6 +55,18 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
+            _header(context, 'Scanning'),
+            ValueListenableBuilder<bool>(
+              valueListenable: TextIndex.instance.autoOcr,
+              builder: (context, on, _) => SwitchListTile(
+                secondary: const Icon(Icons.manage_search),
+                title: const Text('Make scans searchable automatically'),
+                subtitle: const Text('Reads the text of every saved scan (OCR) in the background, so you can search it and copy text. '
+                    'Uses the languages chosen in OCR PDF; language data is downloaded once.'),
+                value: on,
+                onChanged: TextIndex.instance.setAutoOcr,
+              ),
+            ),
             _header(context, 'Storage'),
             ListTile(
               leading: const Icon(Icons.history),

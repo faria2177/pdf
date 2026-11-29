@@ -28,6 +28,7 @@ import 'protect_page.dart';
 import 'redact_page.dart';
 import 'split_page.dart';
 import 'document_page.dart';
+import 'search_page.dart';
 import 'viewer_page.dart';
 
 /// Opens [path] in the viewer. Files from outside the app's library are copied in first
@@ -352,6 +353,11 @@ class _HomePageState extends State<HomePage> {
           : AppBar(
               title: const Text('PDF Studio'),
               actions: [
+                IconButton(
+                  tooltip: 'Search documents',
+                  icon: const Icon(Icons.search),
+                  onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SearchPage())),
+                ),
                 IconButton(
                   tooltip: 'Settings',
                   icon: const Icon(Icons.settings_outlined),

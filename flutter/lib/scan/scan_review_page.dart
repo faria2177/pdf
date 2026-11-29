@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -11,6 +12,7 @@ import '../pages/home_page.dart' show openPdfInViewer;
 import '../pages/tools/ocr_page.dart';
 import '../services/file_service.dart';
 import '../services/recent_store.dart';
+import '../services/text_index.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/tool_widgets.dart';
 import 'crop_page.dart';
@@ -479,6 +481,10 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
     final fileName = '${FileService.safeName(_name)}.pdf';
     final r = await RecentStore.instance.addBytes(bytes, fileName);
     _saved = true;
+    // Searchable scans: OCR runs in the background after saving.
+    if (!ocr && TextIndex.instance.autoOcr.value) {
+      unawaited(TextIndex.instance.makeSearchable(r.path));
+    }
     ScanService.deleteQuietly(_pages.map((p) => p.path));
     if (!mounted) return;
     if (share) await FileService.shareBytes([(bytes, fileName)]);

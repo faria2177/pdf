@@ -4,6 +4,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'pages/home_page.dart';
 import 'services/intent_service.dart';
 import 'services/recent_store.dart';
+import 'services/text_index.dart';
 import 'services/theme_controller.dart';
 
 Future<void> main() async {
@@ -11,6 +12,7 @@ Future<void> main() async {
   await pdfrxFlutterInitialize();
   await RecentStore.instance.load();
   await ThemeController.instance.load();
+  await TextIndex.instance.load();
   runApp(const PdfStudioApp());
 }
 
