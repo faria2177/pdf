@@ -62,9 +62,10 @@ class ExactDocxWriter {
     b.write('<w:rFonts w:ascii="${xmlEscape(r.font)}" w:hAnsi="${xmlEscape(r.font)}" w:eastAsia="${xmlEscape(r.font)}" w:cs="Nirmala UI"/>');
     if (r.bold) b.write('<w:b/><w:bCs/>');
     if (r.italic) b.write('<w:i/><w:iCs/>');
-    if (r.underline) b.write('<w:u w:val="single"/>');
     final hp = (r.size * 2).round();
-    b.write('<w:sz w:val="$hp"/><w:szCs w:val="$hp"/></w:rPr>');
+    b.write('<w:sz w:val="$hp"/><w:szCs w:val="$hp"/>');
+    if (r.underline) b.write('<w:u w:val="single"/>');
+    b.write('</w:rPr>');
     return b.toString();
   }
 
@@ -73,7 +74,7 @@ class ExactDocxWriter {
     if (r == null) return '';
     final hp = (r.size * 2).round();
     return '<w:rPr><w:rFonts w:ascii="${xmlEscape(r.font)}" w:hAnsi="${xmlEscape(r.font)}"/>'
-        '<w:b w:val="0"/><w:u w:val="none"/><w:sz w:val="$hp"/><w:szCs w:val="$hp"/></w:rPr>';
+        '<w:b w:val="0"/><w:sz w:val="$hp"/><w:szCs w:val="$hp"/><w:u w:val="none"/></w:rPr>';
   }
 
   static final _url = RegExp(r'(https?://[^\s]+|www\.[^\s]+)');
@@ -125,7 +126,11 @@ class ExactDocxWriter {
     final ppr = StringBuffer('<w:pPr>');
     if (p.listNumber != null) {
       _lists.putIfAbsent(p.listId, () => p.listNumber!);
-      _listIndent.putIfAbsent(p.listId, () => (p.numberIndent, p.textIndent));
+      // one indent for the whole list: the widest number ("10.") decides
+      final old = _listIndent[p.listId];
+      _listIndent[p.listId] = old == null
+          ? (p.numberIndent, p.textIndent)
+          : (math.min(old.$1, p.numberIndent), math.max(old.$2, p.textIndent));
       if (p.runs.isNotEmpty) _listFont.putIfAbsent(p.listId, () => p.runs.firstWhere((r) => !r.bold, orElse: () => p.runs.first));
       ppr.write('<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${p.listId}"/></w:numPr>');
     }
