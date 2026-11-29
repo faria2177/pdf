@@ -12,7 +12,7 @@ on:
         default: "16"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   train:
@@ -50,13 +50,16 @@ jobs:
           python3 tool/docnet/evaluate.py third_party/doclens/android/src/main/assets/docnet /tmp/val_plain.npz /tmp/val_stack.npz | tee -a /tmp/report.txt
           echo "== new model" | tee -a /tmp/report.txt
           python3 tool/docnet/evaluate.py /tmp/docnet_new /tmp/val_plain.npz /tmp/val_stack.npz | tee -a /tmp/report.txt
-      - name: Commit candidate
+      - name: Print candidate
+        # base64 in the log (no branch pushes: the job token cannot write
+        # branches that touch workflows)
         run: |
-          git config user.name faria2177
-          git config user.email faria2177@users.noreply.github.com
-          git checkout -B docnet-candidate
-          cp /tmp/docnet_new/docnet.param /tmp/docnet_new/docnet.bin third_party/doclens/android/src/main/assets/docnet/
-          cp /tmp/report.txt tool/docnet/last_report.txt
-          git add third_party/doclens/android/src/main/assets/docnet tool/docnet/last_report.txt
-          git commit -m "DocNet candidate (stack scenes)" || true
-          git push -f origin docnet-candidate
+          cd /tmp/docnet_new
+          for f in docnet.param docnet.bin; do
+            base64 -w 900 $f | awk -v f=$f '{print "MODEL " f " " NR " " $0}'
+          done
+          sha256sum docnet.param docnet.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docnet-candidate
+          path: /tmp/docnet_new
