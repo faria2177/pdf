@@ -102,8 +102,27 @@ internal object LiveQuadEvidence {
         return if (total == 0) 0.0 else bright.toDouble() / total
     }
 
+    /**
+     * Edge support (0..1) of the line a→b in pixel coordinates, with the
+     * inside toward (cx, cy).
+     */
+    fun lineScore(luma: ByteArray, w: Int, h: Int, ax: Float, ay: Float, bx: Float, by: Float,
+                  cx: Float, cy: Float): Double {
+        val dx = bx - ax; val dy = by - ay
+        val len = hypot(dx, dy)
+        if (len < 10f) return 0.0
+        var nx = -dy / len; var ny = dx / len
+        val mx = (ax + bx) / 2; val my = (ay + by) / 2
+        if ((cx - mx) * nx + (cy - my) * ny < 0) { nx = -nx; ny = -ny }
+        var best = 0.0
+        for (shift in intArrayOf(-3, 0, 3)) {
+            best = max(best, sideScore(luma, w, h, ax, ay, dx, dy, nx, ny, shift))
+        }
+        return best
+    }
+
     /** Both ends of the side within ~2.5 % of the same frame edge. */
-    private fun onBorder(ax: Float, ay: Float, bx: Float, by: Float, w: Int, h: Int): Boolean {
+    internal fun onBorder(ax: Float, ay: Float, bx: Float, by: Float, w: Int, h: Int): Boolean {
         val mx = w * 0.025f; val my = h * 0.025f
         return (ax < mx && bx < mx) || (ax > w - mx && bx > w - mx) ||
             (ay < my && by < my) || (ay > h - my && by > h - my)

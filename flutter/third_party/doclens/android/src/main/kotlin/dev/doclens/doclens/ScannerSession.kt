@@ -327,6 +327,7 @@ class ScannerSession(
             // corners that do sit on edges.
             val options = listOfNotNull(LiveSalientAssist.combine(edgeQuad, salient), edgeQuad, salient)
                 .distinct()
+                .map { LiveQuadTighten.tighten(it, luma, width, height) }
                 .map { LiveQuadCompletion.complete(it, stabilizer.current, luma, width, height) }
             val supportedOption = options.firstOrNull {
                 LiveQuadEvidence.supported(it, luma, width, height)
