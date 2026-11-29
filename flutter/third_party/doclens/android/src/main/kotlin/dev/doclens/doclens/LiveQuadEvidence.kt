@@ -30,6 +30,7 @@ internal object LiveQuadEvidence {
         val cx = xs.average(); val cy = ys.average()
         var strong = 0
         var weak = 0
+        var offFrameSides = 0
         for (i in 0..3) {
             val j = (i + 1) % 4
             val dx = xs[j] - xs[i]; val dy = ys[j] - ys[i]
@@ -38,6 +39,11 @@ internal object LiveQuadEvidence {
             var nx = -dy / len; var ny = dx / len
             val mx = (xs[i] + xs[j]) / 2; val my = (ys[i] + ys[j]) / 2
             if ((cx - mx) * nx + (cy - my) * ny < 0) { nx = -nx; ny = -ny }
+            if (onBorder(xs[i], ys[i], xs[j], ys[j], width, height)) {
+                // A page running off the frame: this side can't be seen.
+                offFrameSides++
+                continue
+            }
             // The smoothed outline may sit a few pixels off the true edge.
             var best = 0.0
             for (shift in intArrayOf(-3, 0, 3)) {
@@ -46,9 +52,20 @@ internal object LiveQuadEvidence {
             }
             if (best >= STRONG) strong++ else if (best >= WEAK) weak++
         }
-        // Three clear sides and a fourth that is at least partly visible
-        // (a hand or glare can hide part of one side).
-        return strong >= 3 && strong + weak == 4
+        // A box hugging the whole frame (or most of it) says nothing about a
+        // document: at least two sides must be real, visible edges.
+        if (offFrameSides > 2 || strong < 2) return false
+        // Every visible side must be backed; three clear ones, or two clear
+        // ones plus a partly hidden one (a hand or glare over it).
+        val visible = 4 - offFrameSides
+        return strong + weak == visible && strong >= (if (visible == 4) 3 else 2)
+    }
+
+    /** Both ends of the side within ~2.5 % of the same frame edge. */
+    private fun onBorder(ax: Float, ay: Float, bx: Float, by: Float, w: Int, h: Int): Boolean {
+        val mx = w * 0.025f; val my = h * 0.025f
+        return (ax < mx && bx < mx) || (ax > w - mx && bx > w - mx) ||
+            (ay < my && by < my) || (ay > h - my && by > h - my)
     }
 
     private fun sideScore(

@@ -168,7 +168,7 @@ class _HomePageState extends State<HomePage> {
     final images = await ScanService.scanDocuments(context);
     if (images.isEmpty || !mounted) return;
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => ScanReviewPage(images: images, initialFilter: ScanFilter.original),
+      builder: (_) => ScanReviewPage(images: images, initialFilter: ScanFilter.enhance),
     ));
   }
 

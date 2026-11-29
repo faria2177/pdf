@@ -319,17 +319,23 @@ class ScannerSession(
             // thread). Recovers cards whose dark half the edge detector
             // leaves out; see LiveSalientAssist.
             if (rgba != null) salientAssist.offer(rgba, width, height, now)
-            val raw = LiveSalientAssist.combine(edgeQuad, salientAssist.fresh(now))
-            // Corners hidden by a finger, glare or a book's spine are
-            // rebuilt from the corners that do sit on edges.
-            val candidate = raw?.let {
-                LiveQuadCompletion.complete(it, stabilizer.current, luma, width, height)
+            val salient = salientAssist.fresh(now)
+            // The combined box first, then the edge box and the salient box
+            // on their own: when the merge grabs too much (e.g. the whole
+            // frame) one of the parts is often the real page. Corners hidden
+            // by a finger, glare or a book's spine are rebuilt from the
+            // corners that do sit on edges.
+            val options = listOfNotNull(LiveSalientAssist.combine(edgeQuad, salient), edgeQuad, salient)
+                .distinct()
+                .map { LiveQuadCompletion.complete(it, stabilizer.current, luma, width, height) }
+            val supportedOption = options.firstOrNull {
+                LiveQuadEvidence.supported(it, luma, width, height)
             }
+            val candidate = supportedOption ?: options.firstOrNull()
             // No box over empty scenes: the outline must have real edges
             // under it, in two frames running, before it is shown; a shown
             // box survives two unsupported frames (a hand passing over).
-            val evidence = candidate != null &&
-                LiveQuadEvidence.supported(candidate, luma, width, height)
+            val evidence = supportedOption != null
             if (evidence) { evidenceHits++; evidenceMisses = 0 }
             else { evidenceMisses++; evidenceHits = 0 }
             val gated = when {

@@ -58,7 +58,7 @@ class _IdCardPageState extends State<IdCardPage> {
   CardLayout _layout = CardLayout.stacked;
   CardPaper _paper = CardPaper.a4;
   // The DocScanner camera already enhances card captures.
-  ScanFilter _filter = ScanFilter.original;
+  ScanFilter _filter = ScanFilter.enhance;
   bool _realSize = true;
   bool _rounded = true;
   bool _cutLines = true;

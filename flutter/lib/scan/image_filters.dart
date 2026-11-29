@@ -129,6 +129,30 @@ void _stretch(Uint8List p, int lo, int hi, {double gamma = 1}) {
   }
 }
 
+/// Removes a colour cast: the brightest 15 % (the paper) is made neutral.
+void _whiteBalance(Uint8List p, int w, int h) {
+  final lum = _luminance(p, w, h);
+  final (_, cut) = _percentiles(lum, 0.01, 0.85);
+  var r = 0.0, g = 0.0, b = 0.0, l = 0.0;
+  var n = 0;
+  for (var i = 0, j = 0; j < lum.length; i += 4, j++) {
+    if (lum[j] < cut) continue;
+    r += p[i];
+    g += p[i + 1];
+    b += p[i + 2];
+    l += lum[j];
+    n++;
+  }
+  if (n < 100) return;
+  double gain(double c) => (l / math.max(1.0, c)).clamp(0.8, 1.25);
+  final gr = gain(r), gg = gain(g), gb = gain(b);
+  for (var i = 0; i < p.length; i += 4) {
+    p[i] = _clamp(p[i] * gr);
+    p[i + 1] = _clamp(p[i + 1] * gg);
+    p[i + 2] = _clamp(p[i + 2] * gb);
+  }
+}
+
 /// Divides out uneven lighting/shadows. The paper colour is estimated only from pixels
 /// that look like paper (brighter than their surroundings), so text leaves no halo.
 void _flattenLighting(Uint8List p, int w, int h) {
@@ -163,9 +187,12 @@ Uint8List applyScanFilter((Uint8List, int, int, int) args) {
     case ScanFilter.original:
       break;
     case ScanFilter.enhance:
-      final (lo, hi) = _percentiles(_luminance(p, w, h), 0.01, 0.99);
-      _stretch(p, lo, hi);
-      _saturate(p, 1.15);
+      // CamScanner-style: neutral, evenly lit white paper; colours kept.
+      _whiteBalance(p, w, h);
+      _flattenLighting(p, w, h);
+      final (lo, _) = _percentiles(_luminance(p, w, h), 0.01, 0.99);
+      _stretch(p, math.min(lo, 170), 236, gamma: 1.05);
+      _saturate(p, 1.12);
     case ScanFilter.magic:
       _flattenLighting(p, w, h);
       final (lo, _) = _percentiles(_luminance(p, w, h), 0.01, 0.99);
