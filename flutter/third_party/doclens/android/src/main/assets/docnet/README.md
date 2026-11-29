@@ -23,3 +23,11 @@ features DocNet needs (float32 CPU, no Vulkan/int8/bf16/OpenMP).
     python3 tool/docnet/export.py swa.pt third_party/doclens/android/src/main/assets/docnet
 
 Synthetic validation mIoU 0.95; quad IoU on the 12 emulator scenes 0.94 (mean).
+
+## PDF Studio retrain (stack scenes)
+
+Retrained by `.github/workflows/train-docnet.yml` with `flutter/tool/docnet/`
+(make_data.py adds pages lying on 2–5 other white pages/forms, STACK_RATE):
+c.npz 7000 (seed 21), d.npz 7000 (22), s.npz 6000 (23, STACK_RATE=0.85),
+16 epochs, average of epochs 10–16. Held-out mean IoU, old → new:
+plain scenes 0.927 → 0.937, white page on white pages 0.835 → 0.939.
