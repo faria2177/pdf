@@ -44,6 +44,7 @@ class PdfBoxChannel(context: Context, messenger: BinaryMessenger) {
                         "protect" -> protect(call)
                         "compress" -> compress(call)
                         "stamp" -> stamp(call)
+                        "layout" -> layout(call)
                         else -> {
                             main.post { result.notImplemented() }
                             return@execute
@@ -154,6 +155,17 @@ class PdfBoxChannel(context: Context, messenger: BinaryMessenger) {
      * orientation) on top of pages. The original page content stays vector and untouched.
      * stamps: [{page: 0-based index, path: png}]
      */
+    /** Text, ruling lines and images of pages [from]..[to] (1-based) for the exact-layout converter. */
+    private fun layout(call: MethodCall): Map<String, Any> {
+        val input = call.argument<String>("input")!!
+        load(input, call.argument("password")).use { doc ->
+            val from = (call.argument<Int>("from") ?: 1).coerceIn(1, doc.numberOfPages)
+            val to = (call.argument<Int>("to") ?: doc.numberOfPages).coerceIn(from, doc.numberOfPages)
+            val dir = File(appContext.cacheDir, "layout_${System.currentTimeMillis()}")
+            return mapOf("pages" to LayoutExtractor(doc, dir).pages(from, to), "dir" to dir.absolutePath)
+        }
+    }
+
     private fun stamp(call: MethodCall): Map<String, Any> {
         val input = call.argument<String>("input")!!
         val output = call.argument<String>("output")!!

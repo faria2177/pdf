@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../convert/layout_model.dart';
+
 class CompressResult {
   const CompressResult(this.bytes, this.images, this.replaced);
   final Uint8List bytes;
@@ -113,5 +115,29 @@ class PdfBoxService {
     }
     final bytes = await _readAndDelete(out);
     return CompressResult(bytes, (r?['images'] as int?) ?? 0, (r?['replaced'] as int?) ?? 0);
+  }
+
+  /// Text with positions/fonts, ruling lines and images of pages
+  /// [from]..[to] (1-based), for the exact-layout Word/Excel converter.
+  static Future<List<PPage>> layout({required String input, String? password, int? from, int? to}) async {
+    Map? r;
+    try {
+      r = await _channel.invokeMethod<Map>('layout', {
+        'input': input,
+        'password': password,
+        'from': from,
+        'to': to,
+      });
+    } on PlatformException catch (e) {
+      throw Exception(_message(e));
+    }
+    final pages = [for (final m in (r?['pages'] as List? ?? const [])) PPage.fromMap(m as Map)];
+    final dir = r?['dir'] as String?;
+    if (dir != null) {
+      try {
+        await Directory(dir).delete(recursive: true);
+      } catch (_) {}
+    }
+    return pages;
   }
 }

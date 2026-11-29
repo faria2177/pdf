@@ -1,0 +1,39 @@
+name: Unit tests (PDF Studio)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "flutter/lib/convert/**"
+      - "flutter/test/**"
+      - ".github/workflows/unit-tests.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: unit-tests
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: flutter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.1"
+          cache: true
+      - name: Prepare
+        run: |
+          flutter create --platforms=android --org com.faria2177 --project-name pdf_studio .
+          rm -f test/widget_test.dart
+          flutter pub get
+      - name: Analyze converter
+        run: flutter analyze lib/convert test --no-fatal-infos
+      - name: Test
+        env:
+          EXACT_DUMP: "1"
+        run: flutter test test/exact_convert_test.dart --reporter expanded

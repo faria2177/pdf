@@ -43,7 +43,7 @@ jobs:
         run: |
           flutter --version
           flutter create --platforms=android --org com.faria2177 --project-name pdf_studio .
-          rm -rf test
+          rm -f test/widget_test.dart
           git status --short
 
       - name: Stable signing key
