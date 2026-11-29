@@ -5,14 +5,18 @@ import 'package:jpeg_encode/jpeg_encode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import '../../convert/exact_convert.dart';
 import '../../services/file_service.dart';
+import '../../services/pdf_open.dart';
+import '../../services/pdfbox_service.dart';
 import '../../utils/office_writers.dart';
 import '../../utils/text_layout.dart';
+import '../../widgets/dialogs.dart';
 import '../../widgets/result_actions.dart';
 import '../../widgets/tool_widgets.dart';
 import 'tool_base.dart';
 
-enum WordMode { editable, layout, both }
+enum WordMode { smart, editable, layout, both }
 
 enum WordPageSize { match, a4, letter }
 
@@ -33,7 +37,7 @@ class _PdfToWordPageState extends PdfToolState<PdfToWordPage> {
   @override
   String get name => widget.name;
 
-  WordMode _mode = WordMode.editable;
+  WordMode _mode = WordMode.smart;
   WordPageSize _size = WordPageSize.match;
   PageSelection _pages = const PageSelection.all();
   bool _headings = true;
@@ -60,7 +64,37 @@ class _PdfToWordPageState extends PdfToolState<PdfToWordPage> {
     }
   }
 
+  /// Same layout as the PDF, rebuilt with editable Word structure (tables,
+  /// lists, images, fonts). Falls back to plain text for scanned pages.
+  Future<void> _convertSmart() async {
+    final pages = _pages.resolve(pageCount);
+    final result = await runWithProgress(context, 'Converting to Word', (update) async {
+      update('Reading layout…', null);
+      final all = await PdfBoxService.layout(
+          input: widget.path, password: knownPassword(widget.path), from: pages.first, to: pages.last);
+      final wanted = pages.toSet();
+      final chosen = [for (var i = 0; i < all.length; i++) if (wanted.contains(pages.first + i)) all[i]];
+      if (!ExactConvert.hasText(chosen)) return null;
+      update('Building Word document…', null);
+      final bytes = ExactConvert.docx(chosen, title: FileService.withoutExtension(widget.name));
+      return (bytes, chosen.length);
+    });
+    if (!mounted) return;
+    if (result == null) {
+      setState(() => _mode = WordMode.layout);
+      toast(context, 'No text found — this looks like a scanned PDF. Switched to "Page pictures"; run OCR PDF first for editable text.');
+      return;
+    }
+    final (bytes, n) = result;
+    setState(() {
+      _result = bytes;
+      _noText = false;
+      _stats = '$n page${n == 1 ? '' : 's'} · same layout as the PDF · ${formatBytes(bytes.length)}';
+    });
+  }
+
   Future<void> _convert() async {
+    if (_mode == WordMode.smart) return _convertSmart();
     final d = doc!;
     final pages = _pages.resolve(pageCount);
     final result = await runWithProgress(context, 'Converting to Word', (update) async {
@@ -149,9 +183,11 @@ class _PdfToWordPageState extends PdfToolState<PdfToWordPage> {
                   value: _mode,
                   onChanged: (v) => _changed(() => _mode = v),
                   options: const [
+                    (WordMode.smart, Icons.auto_awesome_mosaic_outlined, 'Same as PDF (editable)',
+                        'Keeps the layout — titles, tables, lists, photos and fonts — as real Word content'),
                     (WordMode.editable, Icons.edit_note, 'Editable text',
                         'Text reflowed into paragraphs and headings you can edit in Word'),
-                    (WordMode.layout, Icons.image_outlined, 'Exact layout',
+                    (WordMode.layout, Icons.image_outlined, 'Page pictures',
                         'Each page as a picture — looks identical, not editable'),
                     (WordMode.both, Icons.layers_outlined, 'Layout + text',
                         'Page picture followed by its editable text'),
@@ -159,8 +195,8 @@ class _PdfToWordPageState extends PdfToolState<PdfToWordPage> {
                 ),
                 const SectionTitle('Pages'),
                 PageRangeSelector(pageCount: pageCount, value: _pages, onChanged: (v) => _changed(() => _pages = v)),
-                const SectionTitle('Page size'),
-                SegmentedButton<WordPageSize>(
+                if (_mode != WordMode.smart) const SectionTitle('Page size'),
+                if (_mode != WordMode.smart) SegmentedButton<WordPageSize>(
                   segments: const [
                     ButtonSegment(value: WordPageSize.match, label: Text('Same as PDF')),
                     ButtonSegment(value: WordPageSize.a4, label: Text('A4')),
@@ -169,8 +205,8 @@ class _PdfToWordPageState extends PdfToolState<PdfToWordPage> {
                   selected: {_size},
                   onSelectionChanged: (s) => _changed(() => _size = s.first),
                 ),
-                const SectionTitle('Options'),
-                if (_mode != WordMode.layout)
+                if (_mode != WordMode.smart) const SectionTitle('Options'),
+                if (_mode != WordMode.layout && _mode != WordMode.smart)
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Detect headings'),
@@ -178,13 +214,13 @@ class _PdfToWordPageState extends PdfToolState<PdfToWordPage> {
                     value: _headings,
                     onChanged: (v) => _changed(() => _headings = v),
                   ),
-                SwitchListTile(
+                if (_mode != WordMode.smart) SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Page break after each PDF page'),
                   value: _pageBreaks,
                   onChanged: (v) => _changed(() => _pageBreaks = v),
                 ),
-                if (_mode != WordMode.editable)
+                if (_mode == WordMode.layout || _mode == WordMode.both)
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('High image quality'),
@@ -206,7 +242,7 @@ class _PdfToWordPageState extends PdfToolState<PdfToWordPage> {
                       child: const Padding(
                         padding: EdgeInsets.all(12),
                         child: Text('No text was found — this looks like a scanned PDF. '
-                            'Run "OCR PDF" first, or choose "Exact layout".'),
+                            'Run "OCR PDF" first, or use "Page pictures".'),
                       ),
                     ),
                   ListTile(

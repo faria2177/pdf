@@ -67,7 +67,25 @@ class ExactXlsxWriter {
     // a label/value block needs at least label + value (+ photo) columns
     final kv = page.blocks.whereType<KvBlock>().firstOrNull;
     if (kv != null && cols.length < 3) cols = [kv.valueX - kv.labelX, _contentW * .55, _contentW * .25];
-    final total = cols.reduce((a, b) => a + b);
+    var total = cols.reduce((a, b) => a + b);
+    cols = [for (final c in cols) c * _contentW / total];
+    // the label column must hold the longest label ("Enrollment No:")
+    if (kv != null) {
+      var need = 0.0;
+      for (final row in kv.rows) {
+        final labels = [row.label, for (final v in row.values) if (_labelled(v) != null) _labelled(v)!.$1];
+        for (final runs in labels) {
+          if (runs.isEmpty) continue;
+          need = math.max(need, runsText(runs).length * runs.first.size * .56 + 10);
+        }
+      }
+      if (cols.first < need && cols.length > 1) {
+        final extra = need - cols.first;
+        final rest = cols.skip(1).reduce((a, b) => a + b);
+        cols = [need, for (final c in cols.skip(1)) c - extra * c / rest];
+      }
+    }
+    total = cols.reduce((a, b) => a + b);
     _colPt = [for (final c in cols) c * _contentW / total];
   }
 

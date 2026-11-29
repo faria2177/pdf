@@ -18,6 +18,7 @@ class ExactDocxWriter {
   final _links = <String>[];
   final _lists = <int, int>{}; // listId -> first number
   final _listIndent = <int, (double, double)>{}; // listId -> (number, text) indents
+  final _listFont = <int, Run>{}; // listId -> style of its numbers
   int _drawing = 0;
   double _pageW = 595, _pageH = 842, _left = 36, _right = 36, _top = 36;
   bool _first = true;
@@ -58,7 +59,6 @@ class ExactDocxWriter {
 
   String _rPr(Run r, {bool link = false}) {
     final b = StringBuffer('<w:rPr>');
-    if (link) b.write('<w:rStyle w:val="Hyperlink"/>');
     b.write('<w:rFonts w:ascii="${xmlEscape(r.font)}" w:hAnsi="${xmlEscape(r.font)}" w:eastAsia="${xmlEscape(r.font)}" w:cs="Nirmala UI"/>');
     if (r.bold) b.write('<w:b/><w:bCs/>');
     if (r.italic) b.write('<w:i/><w:iCs/>');
@@ -66,6 +66,14 @@ class ExactDocxWriter {
     final hp = (r.size * 2).round();
     b.write('<w:sz w:val="$hp"/><w:szCs w:val="$hp"/></w:rPr>');
     return b.toString();
+  }
+
+  /// Numbers look like the item text (font and size), never bold/underlined.
+  String _numberRPr(Run? r) {
+    if (r == null) return '';
+    final hp = (r.size * 2).round();
+    return '<w:rPr><w:rFonts w:ascii="${xmlEscape(r.font)}" w:hAnsi="${xmlEscape(r.font)}"/>'
+        '<w:b w:val="0"/><w:u w:val="none"/><w:sz w:val="$hp"/><w:szCs w:val="$hp"/></w:rPr>';
   }
 
   static final _url = RegExp(r'(https?://[^\s]+|www\.[^\s]+)');
@@ -118,6 +126,7 @@ class ExactDocxWriter {
     if (p.listNumber != null) {
       _lists.putIfAbsent(p.listId, () => p.listNumber!);
       _listIndent.putIfAbsent(p.listId, () => (p.numberIndent, p.textIndent));
+      if (p.runs.isNotEmpty) _listFont.putIfAbsent(p.listId, () => p.runs.firstWhere((r) => !r.bold, orElse: () => p.runs.first));
       ppr.write('<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${p.listId}"/></w:numPr>');
     }
     ppr.write(_spacing(_before(gap, p.size), line: p.lineGap));
@@ -320,7 +329,8 @@ class ExactDocxWriter {
       num.write('<w:abstractNum w:abstractNumId="$id"><w:multiLevelType w:val="singleLevel"/>'
           '<w:lvl w:ilvl="0"><w:start w:val="${_lists[id]}"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/>'
           '<w:lvlJc w:val="left"/><w:pPr><w:tabs><w:tab w:val="num" w:pos="${_tw(left)}"/></w:tabs>'
-          '<w:ind w:left="${_tw(left)}" w:hanging="${_tw(left - n)}"/></w:pPr></w:lvl></w:abstractNum>');
+          '<w:ind w:left="${_tw(left)}" w:hanging="${_tw(left - n)}"/></w:pPr>'
+          '${_numberRPr(_listFont[id])}</w:lvl></w:abstractNum>');
     }
     for (final id in _lists.keys) {
       num.write('<w:num w:numId="$id"><w:abstractNumId w:val="$id"/></w:num>');

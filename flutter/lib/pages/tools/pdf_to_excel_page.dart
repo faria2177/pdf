@@ -2,14 +2,18 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../convert/exact_convert.dart';
 import '../../services/file_service.dart';
+import '../../services/pdf_open.dart';
+import '../../services/pdfbox_service.dart';
+import '../../widgets/dialogs.dart';
 import '../../utils/office_writers.dart';
 import '../../utils/text_layout.dart';
 import '../../widgets/result_actions.dart';
 import '../../widgets/tool_widgets.dart';
 import 'tool_base.dart';
 
-enum SheetLayout { perPage, single }
+enum SheetLayout { smart, perPage, single }
 
 const xlsxMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -28,7 +32,7 @@ class _PdfToExcelPageState extends PdfToolState<PdfToExcelPage> {
   @override
   String get name => widget.name;
 
-  SheetLayout _layout = SheetLayout.perPage;
+  SheetLayout _layout = SheetLayout.smart;
   PageSelection _pages = const PageSelection.all();
   bool _header = true;
   bool _numbers = true;
@@ -63,7 +67,33 @@ class _PdfToExcelPageState extends PdfToolState<PdfToExcelPage> {
     }
   }
 
+  /// Laid out like the PDF: titles, label/value rows, pictures and tables.
+  Future<void> _convertSmart() async {
+    final pages = _pages.resolve(pageCount);
+    final out = await runWithProgress(context, 'Converting to Excel', (update) async {
+      update('Reading layout…', null);
+      final all = await PdfBoxService.layout(
+          input: widget.path, password: knownPassword(widget.path), from: pages.first, to: pages.last);
+      final wanted = pages.toSet();
+      final chosen = [for (var i = 0; i < all.length; i++) if (wanted.contains(pages.first + i)) all[i]];
+      if (!ExactConvert.hasText(chosen)) return null;
+      update('Building workbook…', null);
+      return (ExactConvert.xlsx(chosen, sheetName: FileService.withoutExtension(widget.name)), chosen.length);
+    });
+    if (!mounted) return;
+    if (out == null) {
+      toast(context, 'No text found — this looks like a scanned PDF. Run OCR PDF first.');
+      return;
+    }
+    final (bytes, n) = out;
+    setState(() {
+      _result = bytes;
+      _stats = '$n page${n == 1 ? '' : 's'} · same layout as the PDF · ${formatBytes(bytes.length)}';
+    });
+  }
+
   Future<void> _convert() async {
+    if (_layout == SheetLayout.smart) return _convertSmart();
     final pages = _pages.resolve(pageCount);
     final out = await runWithProgress(context, 'Converting to Excel', (update) async {
       final x = XlsxBuilder();
@@ -123,6 +153,8 @@ class _PdfToExcelPageState extends PdfToolState<PdfToExcelPage> {
                   value: _layout,
                   onChanged: (v) => _changed(() => _layout = v),
                   options: const [
+                    (SheetLayout.smart, Icons.auto_awesome_mosaic_outlined, 'Same as PDF',
+                        'Titles, details, photos and tables laid out like the PDF'),
                     (SheetLayout.perPage, Icons.tab_outlined, 'One sheet per page', 'Each PDF page gets its own worksheet'),
                     (SheetLayout.single, Icons.table_rows_outlined, 'Everything in one sheet',
                         'Rows from all pages stacked — best for long tables'),
@@ -130,6 +162,7 @@ class _PdfToExcelPageState extends PdfToolState<PdfToExcelPage> {
                 ),
                 const SectionTitle('Pages'),
                 PageRangeSelector(pageCount: pageCount, value: _pages, onChanged: (v) => _changed(() => _pages = v)),
+                if (_layout != SheetLayout.smart) ...[
                 const SectionTitle('Table detection'),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -173,7 +206,8 @@ class _PdfToExcelPageState extends PdfToolState<PdfToExcelPage> {
                   icon: const Icon(Icons.preview_outlined),
                   label: const Text('Preview first page'),
                 ),
-                if (_preview != null) ...[
+                ],
+                if (_preview != null && _layout != SheetLayout.smart) ...[
                   const SizedBox(height: 8),
                   Text('Page $_previewPage · ${_preview!.length} rows', style: Theme.of(context).textTheme.bodySmall),
                   const SizedBox(height: 6),
