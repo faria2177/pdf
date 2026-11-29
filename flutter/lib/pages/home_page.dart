@@ -27,6 +27,7 @@ import 'settings_page.dart';
 import 'protect_page.dart';
 import 'redact_page.dart';
 import 'split_page.dart';
+import 'document_page.dart';
 import 'viewer_page.dart';
 
 /// Opens [path] in the viewer. Files from outside the app's library are copied in first
@@ -471,7 +472,17 @@ class _HomePageState extends State<HomePage> {
                     ],
                   ),
                   title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: Text('${r.ext.toUpperCase()} · ${_size(r.path)}${_ago(r.openedAt)}'),
+                  subtitle: r.isPdf
+                      ? FutureBuilder<int?>(
+                          key: ValueKey('n${r.path}'),
+                          future: ThumbnailService.pageCount(r.path),
+                          builder: (context, snap) {
+                            final n = snap.data;
+                            final pages = n == null ? '' : ' · $n page${n == 1 ? '' : 's'}';
+                            return Text('PDF$pages · ${_size(r.path)}${_ago(r.openedAt)}');
+                          },
+                        )
+                      : Text('${r.ext.toUpperCase()} · ${_size(r.path)}${_ago(r.openedAt)}'),
                   onTap: () => _selecting ? _toggle(r) : _openRecent(r),
                   onLongPress: () => _selecting ? _toggle(r) : _recentActions(r),
                   trailing: _selecting
@@ -584,7 +595,9 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     if (r.isPdf) {
-      await openPdfInViewer(context, r.path, name: r.name);
+      await RecentStore.instance.add(r.path, r.name);
+      if (!mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => DocumentPage(path: r.path, name: r.name)));
     } else if (r.isImage) {
       await RecentStore.instance.add(r.path, r.name);
       if (!mounted) return;

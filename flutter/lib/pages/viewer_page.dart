@@ -31,10 +31,11 @@ const _invertColors = ColorFilter.matrix([
 ]);
 
 class ViewerPage extends StatefulWidget {
-  const ViewerPage({required this.path, required this.name, super.key});
+  const ViewerPage({required this.path, required this.name, this.initialPage = 1, super.key});
 
   final String path;
   final String name;
+  final int initialPage;
 
   @override
   State<ViewerPage> createState() => _ViewerPageState();
@@ -540,6 +541,9 @@ class _ViewerPageState extends State<ViewerPage> {
                 _document = document;
                 _searcher = searcher;
               });
+              if (widget.initialPage > 1) {
+                await controller.goToPage(pageNumber: widget.initialPage.clamp(1, document.pages.length), anchor: PdfPageAnchor.top);
+              }
               final outline = await document.loadOutline();
               if (mounted) setState(() => _outline = outline);
             },

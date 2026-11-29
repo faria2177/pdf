@@ -35,6 +35,7 @@ class ThumbnailService {
         if (out.existsSync()) return out;
         final doc = await PdfDocument.openFile(path); // no password provider: protected files fail
         try {
+          _rememberCount(path, doc.pages.length);
           if (doc.pages.isEmpty) return null;
           final page = doc.pages.first;
           final h = (width * page.height / page.width).round().clamp(1, width * 3);
@@ -64,6 +65,44 @@ class ThumbnailService {
       } finally {
         // Let a later call retry (e.g. after rename) instead of caching failures forever.
         Future.delayed(const Duration(seconds: 1), () => _pending.remove(path));
+      }
+    });
+  }
+
+  static final _counts = <String, int>{};
+  static final _countPending = <String, Future<int?>>{};
+
+  static void _rememberCount(String path, int n) {
+    final key = _key(path);
+    _counts[key] = n;
+    _cacheDir().then((d) => File(p.join(d.path, '$key.n')).writeAsString('$n')).ignore();
+  }
+
+  /// Number of pages of a PDF, cached per file version (null if it can't be
+  /// opened without a password).
+  static Future<int?> pageCount(String path) {
+    final key = _key(path);
+    final known = _counts[key];
+    if (known != null) return Future.value(known);
+    return _countPending.putIfAbsent(key, () async {
+      try {
+        final dir = await _cacheDir();
+        final f = File(p.join(dir.path, '$key.n'));
+        if (f.existsSync()) {
+          final n = int.tryParse(f.readAsStringSync().trim());
+          if (n != null) return _counts[key] = n;
+        }
+        final doc = await PdfDocument.openFile(path);
+        try {
+          _rememberCount(path, doc.pages.length);
+          return doc.pages.length;
+        } finally {
+          await doc.dispose();
+        }
+      } catch (_) {
+        return null;
+      } finally {
+        Future.delayed(const Duration(seconds: 1), () => _countPending.remove(key));
       }
     });
   }
