@@ -18,6 +18,8 @@ import kotlin.math.roundToInt
  */
 internal object LiveQuadEvidence {
     private const val STEP = 12            // luma step that counts as an edge
+    private const val SOFT_STEP = 6        // white page on white pages: faint edges
+    private const val PAPER = 0.70         // share of bright "paper" pixels inside
     private const val SAMPLES = 24         // points per side
     private const val STRONG = 0.60        // share of points with the same step
     private const val WEAK = 0.50
@@ -30,6 +32,7 @@ internal object LiveQuadEvidence {
         val cx = xs.average(); val cy = ys.average()
         var strong = 0
         var weak = 0
+        var softStrong = 0
         var offFrameSides = 0
         for (i in 0..3) {
             val j = (i + 1) % 4
@@ -46,19 +49,57 @@ internal object LiveQuadEvidence {
             }
             // The smoothed outline may sit a few pixels off the true edge.
             var best = 0.0
+            var soft = 0.0
             for (shift in intArrayOf(-3, 0, 3)) {
                 best = max(best, sideScore(luma, width, height, xs[i], ys[i], dx, dy, nx, ny, shift))
-                if (best >= STRONG) break
+                soft = max(soft, sideScore(luma, width, height, xs[i], ys[i], dx, dy, nx, ny, shift, step = SOFT_STEP))
             }
             if (best >= STRONG) strong++ else if (best >= WEAK) weak++
+            if (soft >= STRONG) softStrong++
         }
         // A box hugging the whole frame (or most of it) says nothing about a
-        // document: at least two sides must be real, visible edges.
-        if (offFrameSides > 2 || strong < 2) return false
-        // Every visible side must be backed; three clear ones, or two clear
-        // ones plus a partly hidden one (a hand or glare over it).
+        // document.
+        if (offFrameSides > 2) return false
         val visible = 4 - offFrameSides
-        return strong + weak == visible && strong >= (if (visible == 4) 3 else 2)
+        // Every visible side backed: three clear ones, or two clear ones plus
+        // a partly hidden one (a hand or glare over it).
+        if (strong >= 2 && strong + weak == visible && strong >= (if (visible == 4) 3 else 2)) return true
+        // A white page lying on other white pages or paper has faint edges on
+        // some sides. Accept it when at least two sides are (faintly) real
+        // and the inside really is paper — bright and mostly uniform — which
+        // carpet, clothes or a table never are.
+        return softStrong >= 2 && paperShare(xs, ys, luma, width, height) >= PAPER
+    }
+
+    /** Share of the box's inside (10 % inset) that is as bright as paper. */
+    private fun paperShare(xs: FloatArray, ys: FloatArray, luma: ByteArray, w: Int, h: Int): Double {
+        val hist = IntArray(256)
+        var n = 0
+        var y = 0
+        while (y < h) {
+            var x = 0
+            while (x < w) { hist[luma[y * w + x].toInt() and 0xFF]++; n++; x += 4 }
+            y += 4
+        }
+        var acc = 0
+        var p95 = 255
+        for (v in 0..255) { acc += hist[v]; if (acc >= n * 0.95) { p95 = v; break } }
+        val threshold = max(90.0, 0.72 * p95)
+        var bright = 0
+        var total = 0
+        for (a in 0 until 24) {
+            val u = 0.1f + 0.8f * a / 23
+            val tx = xs[0] + (xs[1] - xs[0]) * u; val ty = ys[0] + (ys[1] - ys[0]) * u
+            val bx = xs[3] + (xs[2] - xs[3]) * u; val by = ys[3] + (ys[2] - ys[3]) * u
+            for (b in 0 until 24) {
+                val v = 0.1f + 0.8f * b / 23
+                val px = (tx + (bx - tx) * v).toInt().coerceIn(0, w - 1)
+                val py = (ty + (by - ty) * v).toInt().coerceIn(0, h - 1)
+                total++
+                if ((luma[py * w + px].toInt() and 0xFF) >= threshold) bright++
+            }
+        }
+        return if (total == 0) 0.0 else bright.toDouble() / total
     }
 
     /** Both ends of the side within ~2.5 % of the same frame edge. */
@@ -70,7 +111,7 @@ internal object LiveQuadEvidence {
 
     private fun sideScore(
         luma: ByteArray, w: Int, h: Int, ax: Float, ay: Float, dx: Float, dy: Float,
-        nx: Float, ny: Float, shift: Int, t0: Float = 0.1f, t1: Float = 0.9f,
+        nx: Float, ny: Float, shift: Int, t0: Float = 0.1f, t1: Float = 0.9f, step: Int = STEP,
     ): Double {
         var pos = 0; var neg = 0; var total = 0; var offFrame = 0
         for (k in 0 until SAMPLES) {
@@ -83,7 +124,7 @@ internal object LiveQuadEvidence {
             if (inside < 0) continue
             total++
             val diff = inside - outside
-            if (diff >= STEP) pos++ else if (diff <= -STEP) neg++
+            if (diff >= step) pos++ else if (diff <= -step) neg++
         }
         if (offFrame > SAMPLES / 2) return 1.0
         if (total < SAMPLES / 3) return 0.0

@@ -234,7 +234,9 @@ class _ScanFramePainter extends CustomPainter {
           Paint()..color = color.withValues(alpha: .065 * detected));
     }
     canvas.drawPath(path, Paint()
-      ..color = color.withValues(alpha: .80 + .15 * detected)
+      // No document, no frame: the idle outline along the screen edges
+      // read as a wrong detection. It fades in as the page is found.
+      ..color = color.withValues(alpha: .95 * detected)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.5 + 2.5 * detected
       ..strokeJoin = StrokeJoin.round);
