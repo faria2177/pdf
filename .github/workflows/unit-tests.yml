@@ -32,8 +32,8 @@ jobs:
           rm -f test/widget_test.dart
           flutter pub get
       - name: Analyze converter
-        run: flutter analyze lib/convert test --no-fatal-infos
+        run: flutter analyze lib/convert lib/scan/page_tools.dart test --no-fatal-infos
       - name: Test
         env:
           EXACT_DUMP: "1"
-        run: flutter test test/exact_convert_test.dart --reporter expanded
+        run: flutter test test/exact_convert_test.dart test/page_tools_test.dart --reporter expanded

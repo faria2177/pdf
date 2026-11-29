@@ -1,6 +1,8 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -13,6 +15,7 @@ import '../widgets/dialogs.dart';
 import '../widgets/tool_widgets.dart';
 import 'crop_page.dart';
 import 'image_filters.dart';
+import 'page_tools.dart';
 import 'scan_image.dart';
 import 'scan_service.dart';
 
@@ -228,6 +231,77 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
     if (s == null) return;
     final ok = await Navigator.of(context).push<bool>(MaterialPageRoute(builder: (_) => CropPage(page: s)));
     if (ok == true) _edited(s);
+  }
+
+  /// The page as it looks now (turned and cropped), without filter.
+  Future<(Uint8List, int, int)> _pixels(ScanImage s) async {
+    final img = await renderScanImage(ScanImage(s.path, turns: s.turns, crop: s.crop, filter: ScanFilter.original), maxSide: 2600);
+    final rgba = await imageToRgba(img);
+    final r = (rgba, img.width, img.height);
+    img.dispose();
+    return r;
+  }
+
+  Future<String> _writeJpeg(Uint8List rgba, int w, int h, String from, String tag) async {
+    final bytes = await rgbaToJpeg(rgba, w, h, 92);
+    final path = '${from.replaceAll(RegExp(r'\.jpe?g$', caseSensitive: false), '')}_$tag${DateTime.now().microsecondsSinceEpoch}.jpg';
+    await File(path).writeAsBytes(bytes, flush: true);
+    return path;
+  }
+
+  /// Book: an open book shot as one picture becomes its left and right pages.
+  Future<void> _splitBook() async {
+    final s = _current;
+    if (s == null) return;
+    final done = await withProgress(context, 'Finding the book fold…', () async {
+      final (rgba, w, h) = await _pixels(s);
+      final spine = await compute(_spineJob, (rgba, w, h));
+      return (rgba, w, h, spine);
+    });
+    if (done == null || !mounted) return;
+    var (rgba, w, h, spine) = done;
+    if (spine == null) {
+      if (!await confirm(context, 'No clear book fold was found. Split the page down the middle?', ok: 'Split', title: 'Two pages')) return;
+      spine = w ~/ 2;
+    }
+    final x = spine;
+    final paths = await withProgress(context, 'Splitting…', () async {
+      final (l, lw, r, rw) = splitAt(rgba, w, h, x);
+      return [await _writeJpeg(l, lw, h, s.path, 'L'), await _writeJpeg(r, rw, h, s.path, 'R')];
+    });
+    if (paths == null || !mounted) return;
+    final at = _pages.indexOf(s);
+    setState(() {
+      _pages.removeAt(at);
+      _previews.remove(s)?.image.dispose();
+      _thumbs.remove(s)?.values.forEach((c) => c.image.dispose());
+      _pages.insertAll(at, [for (final p in paths) ScanImage(p, filter: s.filter)]);
+      _index = at;
+    });
+    _warm();
+    if (mounted) toast(context, 'Split into 2 pages');
+  }
+
+  /// Paints over fingers/thumbs holding the page at its edges.
+  Future<void> _removeFingers() async {
+    final s = _current;
+    if (s == null) return;
+    final out = await withProgress(context, 'Looking for fingers…', () async {
+      final (rgba, w, h) = await _pixels(s);
+      final (changed, fixed) = await compute(_fingerJob, (rgba, w, h));
+      if (changed == 0) return null;
+      return await _writeJpeg(fixed, w, h, s.path, 'F');
+    });
+    if (!mounted) return;
+    if (out == null) {
+      toast(context, 'No fingers found at the page edges');
+      return;
+    }
+    s.path = out;
+    s.turns = 0;
+    s.crop = const Rect.fromLTWH(0, 0, 1, 1);
+    _edited(s);
+    toast(context, 'Fingers removed');
   }
 
   Future<void> _delete() async {
@@ -741,6 +815,8 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
                           _tool(Icons.crop, 'Crop', _crop),
                           _tool(Icons.rotate_left, 'Left', () => _rotate(-1)),
                           _tool(Icons.rotate_right, 'Right', () => _rotate(1)),
+                          _tool(Icons.menu_book_outlined, 'Book', _splitBook),
+                          _tool(Icons.back_hand_outlined, 'Fingers', _removeFingers),
                           _tool(Icons.swap_vert, 'Reorder', _reorder),
                           _tool(Icons.delete_outline, 'Delete', _delete),
                         ],
@@ -752,4 +828,11 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
       ),
     );
   }
+}
+
+int? _spineJob((Uint8List, int, int) a) => findSpine(a.$1, a.$2, a.$3);
+
+(int, Uint8List) _fingerJob((Uint8List, int, int) a) {
+  final copy = Uint8List.fromList(a.$1);
+  return (removeFingers(copy, a.$2, a.$3), copy);
 }
