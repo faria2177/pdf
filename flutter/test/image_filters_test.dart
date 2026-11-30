@@ -34,7 +34,8 @@ void main() {
     // text dark, paper white
     expect(at(50, 25, 1), lessThan(70));
     expect(at(50, 40, 0), greaterThan(245));
-  })
+  });
+
   test('a pale, dark green band as dark as the text stays green; text goes black', () {
     // Like the Pubali Bank form: bar RGB ~(70,102,95), text ~(88,88,88).
     const w = 120, h = 120;
