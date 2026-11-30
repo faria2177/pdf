@@ -345,7 +345,7 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
     const menuH = 104.0, menuW = 300.0;
     final above = sel.top - menuH - 8 > 0;
     final top = above ? sel.top - menuH - 8 : math.min(sel.bottom + 8, area.height - menuH);
-    final left = (sel.center.dx - menuW / 2).clamp(4.0, math.max(4.0, area.width - menuW - 4));
+    final left = (sel.center.dx - menuW / 2).clamp(4.0, math.max(4.0, area.width - menuW - 4)).toDouble();
     final one = _sel.length == 1;
     final all = _sel.length == _pageLines.where((l) => !l.removed).length;
     Widget item(String label, VoidCallback? onTap, {IconData? icon}) => InkWell(
