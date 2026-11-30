@@ -752,7 +752,9 @@ object QuadDetector {
             }
             val split = LiveQuadSpread.split(q, luma, dw, dh)
             // a dark / coloured title band along an edge belongs to the page
-            StillBandExpand.expand(split, px, dw, dh)
+            val out = StillBandExpand.expand(split, px, dw, dh)
+            android.util.Log.d("DocScanSpread", "in=$q split=$split band=$out size=${dw}x$dh")
+            out
         } catch (_: Throwable) {
             q
         }

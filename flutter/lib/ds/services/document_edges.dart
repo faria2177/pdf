@@ -607,7 +607,9 @@ class DocumentEdges {
       });
       if (out == null || out.length != 8) return d;
       final v = [for (final n in out) n.toDouble()];
-      _log(imagePath, 'outline corrected (fold or edge band)');
+      String fmt(List<double> v) => [for (final n in v) n.toStringAsFixed(3)].join(',');
+      _log(imagePath, 'outline corrected (fold or edge band): '
+          '${fmt([for (final p in [q.topLeft, q.topRight, q.bottomRight, q.bottomLeft]) ...[p.dx, p.dy]])} -> ${fmt(v)}');
       return ImageDetection(
         quad: Quad(
           topLeft: Offset(v[0], v[1]),
