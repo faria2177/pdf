@@ -607,7 +607,7 @@ class DocumentEdges {
       });
       if (out == null || out.length != 8) return d;
       final v = [for (final n in out) n.toDouble()];
-      _log(imagePath, 'open second page cut away at the fold');
+      _log(imagePath, 'outline corrected (fold or edge band)');
       return ImageDetection(
         quad: Quad(
           topLeft: Offset(v[0], v[1]),

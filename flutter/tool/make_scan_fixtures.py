@@ -123,6 +123,17 @@ def scene_spread(W, H):
     return np.clip(img, 0, 255).astype(np.uint8), left, 297 / 210
 
 
+def scene_header(W, H):
+    """A4 form with a dark green title band near its top edge (thin white
+    margin above it) on a wooden table: the band belongs to the page."""
+    img = background(W, H, base=(92, 78, 64))
+    tex = page_texture(1240, 1754)
+    tex[int(1754 * .012):int(1754 * .045)] = (70, 95, 25)   # BGR dark green band
+    quad = [(W * .10, H * .12), (W * .87, H * .135), (W * .89, H * .89), (W * .08, H * .875)]
+    img = paste(img, tex, quad)
+    return np.clip(img, 0, 255).astype(np.uint8), quad, 297 / 210
+
+
 def scene_guide(W, H):
     """Card held in the camera's guide frame, with a sheet of paper above it
     and a dark notebook below — things a full-frame detector grabs first."""
@@ -162,18 +173,21 @@ def main():
         ('page_a4_exif6_12mp', (3000, 4000), 'page', True),
         ('guide_card_with_clutter_exif6', (3000, 4000), 'guide', True),
         ('open_form_spread_exif6', (3000, 4000), 'spread', True),
+        ('form_green_header_exif6', (3000, 4000), 'header', True),
     ]:
         if kind == 'guide':
             img, quad, aspect = scene_guide(W, H)
         elif kind == 'page':
             img, quad, aspect = scene_page(W, H)
+        elif kind == 'header':
+            img, quad, aspect = scene_header(W, H)
         elif kind == 'spread':
             img, quad, aspect = scene_spread(W, H)
         else:
             img, quad, aspect = scene_card(W, H, kind == 'sideways', tilt=3.0)
         data = encode(img, exif6)
         flat = [v for (x, y) in quad for v in (x / W, y / H)]
-        scenes[name] = (data, flat, aspect, kind not in ('page', 'spread'))
+        scenes[name] = (data, flat, aspect, kind not in ('page', 'spread', 'header'))
         if '--jpg' in sys.argv:
             d = sys.argv[sys.argv.index('--jpg') + 1]
             os.makedirs(d, exist_ok=True)

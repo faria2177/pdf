@@ -731,7 +731,8 @@ object QuadDetector {
         }
     }
 
-    /** Open two-page forms: keep the page fully in view (see [LiveQuadSpread]). */
+    /** Still-photo corrections: open two-page forms keep the page fully in view
+     *  ([LiveQuadSpread]); a header/footer band is kept on the page ([StillBandExpand]). */
     fun splitSpread(q: Quad, bitmap: Bitmap): Quad {
         return try {
             val scale = min(1.0, 512.0 / max(bitmap.width, bitmap.height))
@@ -749,7 +750,9 @@ object QuadDetector {
                 val p = px[i]
                 luma[i] = ((((p shr 16) and 0xFF) * 77 + ((p shr 8) and 0xFF) * 150 + (p and 0xFF) * 29) shr 8).toByte()
             }
-            LiveQuadSpread.split(q, luma, dw, dh)
+            val split = LiveQuadSpread.split(q, luma, dw, dh)
+            // a dark / coloured title band along an edge belongs to the page
+            StillBandExpand.expand(split, px, dw, dh)
         } catch (_: Throwable) {
             q
         }
