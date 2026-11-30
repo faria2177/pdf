@@ -82,7 +82,7 @@ String proofread(String input) {
   // repeated words: "the the" -> "the"
   s = s.replaceAllMapped(RegExp(r'\b(\w+)( \1\b)+', caseSensitive: false), (m) => m[1]!);
   // no space before , . ; : ! ?
-  s = s.replaceAll(RegExp(r' +([,.;:!?])'), r'$1');
+  s = s.replaceAllMapped(RegExp(r' +([,.;:!?])'), (m) => m[1]!);
   // one space after , ; : and sentence ends (not inside numbers like 1,000 or 3.5)
   s = s.replaceAllMapped(RegExp(r'([,;:!?])(?=[A-Za-z])'), (m) => '${m[1]} ');
   s = s.replaceAllMapped(RegExp(r'(?<=[a-z])\.(?=[A-Z])'), (_) => '. ');
