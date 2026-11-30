@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_scan">Scan</string>
+    <string name="shortcut_idcard">ID card</string>
+    <string name="shortcut_open">Open PDF</string>
+    <string name="shortcut_search">Search</string>
+</resources>

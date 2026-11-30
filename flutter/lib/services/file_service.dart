@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'app_lock.dart';
+
 /// A file picked by the user, copied into app storage.
 class PickedFile {
   PickedFile(this.path, this.name);
@@ -59,9 +61,9 @@ class FileService {
     final List<PlatformFile> files;
     final ext = [if (pdf) 'pdf', if (images) ...imageExtensions];
     if (multiple) {
-      files = await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ext);
+      files = await AppLock.instance.whileAway(() => FilePicker.pickFiles(type: FileType.custom, allowedExtensions: ext));
     } else {
-      final f = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: ext);
+      final f = await AppLock.instance.whileAway(() => FilePicker.pickFile(type: FileType.custom, allowedExtensions: ext));
       files = f == null ? const [] : [f];
     }
     final result = <PickedFile>[];
@@ -86,7 +88,8 @@ class FileService {
 
   /// Shows the system "Save as" dialog. Returns true when saved.
   static Future<bool> saveAs(Uint8List bytes, String fileName, {String mimeType = 'application/pdf'}) async {
-    final uri = await FilePicker.saveFile(fileName: safeName(fileName), bytes: bytes, mimeType: mimeType);
+    final uri = await AppLock.instance
+        .whileAway(() => FilePicker.saveFile(fileName: safeName(fileName), bytes: bytes, mimeType: mimeType));
     return uri != null;
   }
 
@@ -104,7 +107,7 @@ class FileService {
       await f.writeAsBytes(bytes, flush: true);
       xfiles.add(XFile(f.path, name: clean, mimeType: mimeType ?? mimeFor(clean)));
     }
-    await SharePlus.instance.share(ShareParams(files: xfiles));
+    await AppLock.instance.whileAway(() => SharePlus.instance.share(ShareParams(files: xfiles)));
   }
 
   /// Shares files already on disk under the given display names.
@@ -118,7 +121,7 @@ class FileService {
       xfiles.add(XFile(f.path, name: clean, mimeType: mimeFor(clean)));
     }
     if (xfiles.isEmpty) return;
-    await SharePlus.instance.share(ShareParams(files: xfiles));
+    await AppLock.instance.whileAway(() => SharePlus.instance.share(ShareParams(files: xfiles)));
   }
 
   static String _unique(String name, Set<String> used) {

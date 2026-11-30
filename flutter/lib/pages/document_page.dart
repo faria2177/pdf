@@ -18,6 +18,7 @@ import 'organize_page.dart';
 import 'protect_page.dart';
 import 'split_page.dart';
 import 'tools/fill_form_page.dart';
+import 'tools/unlock_page.dart';
 import 'tools/ocr_page.dart';
 import 'tools/page_numbers_page.dart';
 import 'tools/pdf_to_excel_page.dart';
@@ -310,6 +311,7 @@ class _DocumentPageState extends State<DocumentPage> {
                 ('split', Icons.call_split, 'Split PDF'),
                 ('compress', Icons.compress, 'Compress'),
                 ('protect', Icons.lock_outline, 'Protect with password'),
+                ('unlock', Icons.lock_open, 'Remove password'),
                 ('ocr', Icons.document_scanner_outlined, 'OCR (make text searchable)'),
                 ('excel', Icons.table_chart_outlined, 'PDF to Excel'),
                 ('jpg', Icons.image_outlined, 'PDF to JPG'),
@@ -346,6 +348,8 @@ class _DocumentPageState extends State<DocumentPage> {
         await _push(CompressPage(path: _path, name: _name));
       case 'protect':
         await _push(ProtectPage(path: _path, name: _name));
+      case 'unlock':
+        await _push(UnlockPage(path: _path, name: _name));
       case 'ocr':
         await _push(OcrPage(path: _path, name: _name));
       case 'excel':

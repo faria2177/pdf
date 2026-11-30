@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         pdfBox = PdfBoxChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         ocr = OcrChannel(flutterEngine.dartExecutor.binaryMessenger)
+        SecurityChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         channel = ch
         ch.setMethodCallHandler { call, result ->
@@ -43,6 +44,12 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                "getShortcut" -> {
+                    // launcher shortcut that started the app (Scan, ID card…), once
+                    val a = shortcutOf(intent)
+                    intent?.action = Intent.ACTION_MAIN
+                    result.success(a)
+                }
                 "openWith" -> {
                     val path = call.argument<String>("path")
                     val mime = call.argument<String>("mime") ?: "*/*"
@@ -57,6 +64,10 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        shortcutOf(intent)?.let { a ->
+            channel?.invokeMethod("onShortcut", a)
+            return
+        }
         io.execute {
             val path = copyFromIntent(intent) ?: return@execute
             runOnUiThread { channel?.invokeMethod("onFile", path) }
@@ -68,6 +79,11 @@ class MainActivity : FlutterActivity() {
         pdfBox?.dispose()
         ocr?.dispose()
         super.onDestroy()
+    }
+
+    private fun shortcutOf(intent: Intent?): String? {
+        val a = intent?.action ?: return null
+        return if (a.startsWith(SHORTCUT_PREFIX)) a.removePrefix(SHORTCUT_PREFIX) else null
     }
 
     private fun copyFromIntent(intent: Intent?): String? {
@@ -133,5 +149,6 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val CHANNEL = "pdf_studio/intent"
+        private const val SHORTCUT_PREFIX = "com.faria2177.pdf_studio.shortcut."
     }
 }

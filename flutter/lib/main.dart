@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import 'pages/home_page.dart';
+import 'widgets/lock_screen.dart';
+import 'services/app_lock.dart';
 import 'services/intent_service.dart';
 import 'services/recent_store.dart';
 import 'services/text_index.dart';
@@ -13,6 +15,7 @@ Future<void> main() async {
   await RecentStore.instance.load();
   await ThemeController.instance.load();
   await TextIndex.instance.load();
+  await AppLock.instance.load();
   runApp(const PdfStudioApp());
 }
 
@@ -63,7 +66,19 @@ class _PdfStudioAppState extends State<PdfStudioApp> {
           // The DocScanner camera (doclens) still uses package:flutter/material;
           // the bridge gives it this app's theme and localizations.
           // ignore: deprecated_member_use
-          child: MaterialUiCompatibilityBridge(child: child ?? const SizedBox.shrink()),
+          child: MaterialUiCompatibilityBridge(
+            child: ListenableBuilder(
+              listenable: AppLock.instance,
+              builder: (context, _) => Stack(
+                fit: StackFit.expand,
+                children: [
+                  // hidden (not just covered) while locked, so nothing shows through
+                  Offstage(offstage: AppLock.instance.locked, child: child ?? const SizedBox.shrink()),
+                  if (AppLock.instance.locked) const Positioned.fill(child: LockScreen()),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
       home: const HomePage(),

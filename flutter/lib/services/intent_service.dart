@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
+import 'app_lock.dart';
 
 /// Receives PDFs that other apps send to us ("Open with" / "Share").
 /// The Android side (MainActivity.kt) copies the content:// stream into the cache
@@ -12,7 +15,9 @@ class IntentService {
   /// Opens [path] in another installed app. Returns false if nothing can open it.
   static Future<bool> openWith(String path, String name, String mime) async {
     try {
-      return await _channel.invokeMethod<bool>('openWith', {'path': path, 'name': name, 'mime': mime}) ?? false;
+      return await AppLock.instance
+              .whileAway(() => _channel.invokeMethod<bool>('openWith', {'path': path, 'name': name, 'mime': mime})) ??
+          false;
     } catch (_) {
       return false;
     }
@@ -21,15 +26,36 @@ class IntentService {
   void Function(String path)? _onFile;
   String? _pending;
 
+  /// Launcher shortcut (long-press the app icon): scan, idcard, open, search.
+  final shortcut = ValueNotifier<String?>(null);
+
   void start(void Function(String path) onFile) {
     _onFile = onFile;
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onFile' && call.arguments is String) {
         _deliver(call.arguments as String);
+      } else if (call.method == 'onShortcut' && call.arguments is String) {
+        shortcut.value = call.arguments as String;
       }
       return null;
     });
     _fetchInitial();
+    _fetchShortcut();
+  }
+
+  Future<void> _fetchShortcut() async {
+    try {
+      final a = await _channel.invokeMethod<String>('getShortcut');
+      if (a != null && a.isNotEmpty) shortcut.value = a;
+    } on PlatformException catch (_) {
+    } on MissingPluginException catch (_) {}
+  }
+
+  /// HomePage takes the shortcut once it can act on it.
+  String? takeShortcut() {
+    final a = shortcut.value;
+    shortcut.value = null;
+    return a;
   }
 
   Future<void> _fetchInitial() async {

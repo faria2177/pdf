@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the app icon: quick actions. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="scan" android:enabled="true" android:icon="@drawable/ic_shortcut_scan"
+        android:shortcutShortLabel="@string/shortcut_scan">
+        <intent android:action="com.faria2177.pdf_studio.shortcut.scan"
+            android:targetPackage="com.faria2177.pdf_studio" android:targetClass="com.faria2177.pdf_studio.MainActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="idcard" android:enabled="true" android:icon="@drawable/ic_shortcut_id"
+        android:shortcutShortLabel="@string/shortcut_idcard">
+        <intent android:action="com.faria2177.pdf_studio.shortcut.idcard"
+            android:targetPackage="com.faria2177.pdf_studio" android:targetClass="com.faria2177.pdf_studio.MainActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="open" android:enabled="true" android:icon="@drawable/ic_shortcut_open"
+        android:shortcutShortLabel="@string/shortcut_open">
+        <intent android:action="com.faria2177.pdf_studio.shortcut.open"
+            android:targetPackage="com.faria2177.pdf_studio" android:targetClass="com.faria2177.pdf_studio.MainActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="search" android:enabled="true" android:icon="@drawable/ic_shortcut_search"
+        android:shortcutShortLabel="@string/shortcut_search">
+        <intent android:action="com.faria2177.pdf_studio.shortcut.search"
+            android:targetPackage="com.faria2177.pdf_studio" android:targetClass="com.faria2177.pdf_studio.MainActivity"/>
+    </shortcut>
+</shortcuts>

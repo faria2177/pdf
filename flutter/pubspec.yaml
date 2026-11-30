@@ -23,6 +23,7 @@ dependencies:
   animated_reorderable_list: ^1.3.0
   jpeg_encode: ^1.0.1
   archive: ^4.0.7
+  crypto: ^3.0.6
   url_launcher: ^6.3.3
   # DocScanner (DS-Fult) camera scanner: live four-corner detection (own C++ engine,
   # OpenCV, DocNet), perspective crop, batch and ID-card modes.

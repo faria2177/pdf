@@ -7,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'app_lock.dart';
 import 'file_service.dart';
 import 'recent_store.dart';
 
@@ -114,7 +115,8 @@ class BackupService {
 
   /// Lets the user pick a backup ZIP; null when cancelled.
   static Future<List<int>?> pickBackup() async {
-    final f = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: const ['zip']);
+    final f = await AppLock.instance
+        .whileAway(() => FilePicker.pickFile(type: FileType.custom, allowedExtensions: const ['zip']));
     if (f == null) return null;
     return f.readAsBytes();
   }

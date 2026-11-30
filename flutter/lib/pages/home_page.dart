@@ -19,6 +19,7 @@ import 'compress_page.dart';
 import 'image_viewer_page.dart';
 import 'tools/extract_text_page.dart';
 import 'tools/fill_form_page.dart';
+import 'tools/unlock_page.dart';
 import 'tools/page_numbers_page.dart';
 import 'tools/ocr_page.dart';
 import 'tools/pdf_to_excel_page.dart';
@@ -257,12 +258,32 @@ class _HomePageState extends State<HomePage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final pending = IntentService.instance.takePending();
       if (pending != null && mounted) openPdfInViewer(context, pending);
+      _shortcut();
     });
+    IntentService.instance.shortcut.addListener(_shortcut);
+  }
+
+  /// Launcher shortcuts: long-press the app icon → Scan / ID card / Open PDF / Search.
+  void _shortcut() {
+    if (!mounted || IntentService.instance.shortcut.value == null) return;
+    final a = IntentService.instance.takeShortcut();
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    switch (a) {
+      case 'scan':
+        _scan();
+      case 'idcard':
+        _idCard();
+      case 'open':
+        _open();
+      case 'search':
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SearchPage()));
+    }
   }
 
   @override
   void dispose() {
     RecentStore.instance.removeListener(_changed);
+    IntentService.instance.shortcut.removeListener(_shortcut);
     super.dispose();
   }
 
@@ -362,6 +383,7 @@ class _HomePageState extends State<HomePage> {
         [
           _Tool(Icons.compress, 'Compress PDF', '', () => go((p, n) => CompressPage(path: p, name: n))),
           _Tool(Icons.lock_outline, 'Protect PDF', '', () => go((p, n) => ProtectPage(path: p, name: n))),
+          _Tool(Icons.lock_open, 'Remove password', '', () => go((p, n) => UnlockPage(path: p, name: n))),
           _Tool(Icons.content_cut, 'Extract pages', '', () => _split(extract: true)),
           _Tool(Icons.photo_size_select_large, 'Resize image', '', _resizeImages),
         ]

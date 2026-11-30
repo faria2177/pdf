@@ -1,11 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../services/app_lock.dart';
 import '../services/backup_service.dart';
 import '../services/file_service.dart';
 import '../services/recent_store.dart';
 import '../services/text_index.dart';
 import '../services/theme_controller.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/lock_screen.dart';
 import '../widgets/tool_widgets.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -81,6 +83,8 @@ class SettingsPage extends StatelessWidget {
                 onChanged: TextIndex.instance.setAutoTitle,
               ),
             ),
+            _header(context, 'Security'),
+            const _SecuritySection(),
             _header(context, 'Backup'),
             ListTile(
               leading: const Icon(Icons.cloud_upload_outlined),
@@ -234,6 +238,92 @@ class _ModeCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _SecuritySection extends StatelessWidget {
+  const _SecuritySection();
+
+  static const _delays = [(0, 'Immediately'), (30, 'After 30 seconds'), (60, 'After 1 minute'), (300, 'After 5 minutes')];
+
+  @override
+  Widget build(BuildContext context) {
+    final lock = AppLock.instance;
+    return ListenableBuilder(
+      listenable: lock,
+      builder: (context, _) => Column(
+        children: [
+          SwitchListTile(
+            secondary: const Icon(Icons.lock_outline),
+            title: const Text('App lock'),
+            subtitle: Text(lock.enabled ? 'PIN needed to open PDF Studio' : 'Protect your documents with a PIN'),
+            value: lock.enabled,
+            onChanged: (on) async {
+              if (on) {
+                final pin = await askNewPin(context);
+                if (pin == null) return;
+                await lock.setPin(pin);
+                if (lock.biometricAvailable) await lock.setBiometric(true);
+                if (context.mounted) toast(context, 'App lock is on');
+              } else {
+                if (await confirm(context, 'Turn off the app lock?', ok: 'Turn off')) await lock.disable();
+              }
+            },
+          ),
+          if (lock.enabled) ...[
+            if (lock.biometricAvailable)
+              SwitchListTile(
+                secondary: const Icon(Icons.fingerprint),
+                title: const Text('Unlock with fingerprint / face'),
+                value: lock.biometric,
+                onChanged: lock.setBiometric,
+              ),
+            ListTile(
+              leading: const Icon(Icons.timer_outlined),
+              title: const Text('Lock again'),
+              subtitle: Text(_delays.firstWhere((d) => d.$1 == lock.delay, orElse: () => _delays[1]).$2),
+              onTap: () async {
+                final v = await showDialog<int>(
+                  context: context,
+                  builder: (d) => SimpleDialog(
+                    title: const Text('Lock again when the app was away'),
+                    children: [
+                      for (final (s, label) in _delays)
+                        SimpleDialogOption(
+                          onPressed: () => Navigator.pop(d, s),
+                          child: Row(children: [
+                            Icon(s == lock.delay ? Icons.radio_button_checked : Icons.radio_button_off, size: 20),
+                            const SizedBox(width: 12),
+                            Text(label),
+                          ]),
+                        ),
+                    ],
+                  ),
+                );
+                if (v != null) await lock.setDelay(v);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.password),
+              title: const Text('Change PIN'),
+              onTap: () async {
+                final pin = await askNewPin(context);
+                if (pin == null) return;
+                await lock.setPin(pin);
+                if (context.mounted) toast(context, 'PIN changed');
+              },
+            ),
+          ],
+          SwitchListTile(
+            secondary: const Icon(Icons.screenshot_monitor_outlined),
+            title: const Text('Hide screen content'),
+            subtitle: const Text('Blocks screenshots and shows a blank preview in recent apps'),
+            value: lock.secureScreen,
+            onChanged: lock.setSecureScreen,
+          ),
+        ],
       ),
     );
   }
