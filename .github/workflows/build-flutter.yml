@@ -52,6 +52,29 @@ jobs:
           mkdir -p ~/.android
           base64 -d android/debug.keystore.b64 > ~/.android/debug.keystore
 
+      - name: Release signing key
+        # Uses the private release key from repository secrets when they are set
+        # (RELEASE_KEYSTORE_B64, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS,
+        # RELEASE_KEY_PASSWORD). The keystore never goes into the repo.
+        env:
+          KS_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              echo "RELEASE_KEYSTORE_PATH=$RUNNER_TEMP/release.jks"
+              echo "RELEASE_KEYSTORE_PASSWORD=$KS_PASS"
+              echo "RELEASE_KEY_ALIAS=$KS_ALIAS"
+              echo "RELEASE_KEY_PASSWORD=${KEY_PASS:-$KS_PASS}"
+            } >> "$GITHUB_ENV"
+            echo "Signing with the release key."
+          else
+            echo "::warning::RELEASE_KEYSTORE_B64 secret not set: signing with the old shared key."
+          fi
+
       - name: Dependencies
         run: flutter pub get
 
@@ -69,6 +92,8 @@ jobs:
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "$A64"
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "$A32"
           ls -lh "$A64" "$A32"
+          # show which certificate signed the APK
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)/apksigner" verify --print-certs "$A64" 2>/dev/null | grep -E "SHA-256|DN" | head -2 || true
           echo "APK=flutter/$A64" >> "$GITHUB_ENV"
           echo "APK32=flutter/$A32" >> "$GITHUB_ENV"
           echo "VER=$VER" >> "$GITHUB_ENV"
