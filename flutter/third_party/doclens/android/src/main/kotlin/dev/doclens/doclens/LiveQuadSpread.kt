@@ -24,13 +24,17 @@ internal object LiveQuadSpread {
     private const val STEP = 10
     private const val ACCEPT = 0.6
 
+    private const val FAINT_ACCEPT = 0.65
+    private const val INK = 0.01
+
     fun split(q: Quad, luma: ByteArray, w: Int, h: Int): Quad {
         if (w < 32 || h < 32 || luma.size < w * h) return q
         val x = floatArrayOf(q.topLeft.x * w, q.topRight.x * w, q.bottomRight.x * w, q.bottomLeft.x * w)
         val y = floatArrayOf(q.topLeft.y * h, q.topRight.y * h, q.bottomRight.y * h, q.bottomLeft.y * h)
         val d = max(2, (max(w, h) / 170f).roundToInt())
-        var bestScore = 0.0
-        var best: FloatArray? = null
+        val df = max(1, (max(w, h) / 512f).roundToInt())
+        var result: FloatArray? = null
+        var resultT = -1f
         for (i in 0..3) {
             // side i -> i+1 runs off the frame; the opposite side is (i+2 -> i+3)
             val j = (i + 1) % 4
@@ -39,26 +43,61 @@ internal object LiveQuadSpread {
             val oi = (i + 3) % 4 // neighbour of i on the far side
             // An off-frame side with the opposite side off-frame too is not a spread.
             if (LiveQuadEvidence.onBorder(x[oj], y[oj], x[oi], y[oi], w, h)) continue
+            fun line(t1: Float, t2: Float) = floatArrayOf(
+                x[oi] + (x[i] - x[oi]) * t1, y[oi] + (y[i] - y[oi]) * t1,
+                x[oj] + (x[j] - x[oj]) * t2, y[oj] + (y[j] - y[oj]) * t2,
+            )
+            fun score(l: FloatArray): Double = max(
+                foldScore(luma, w, h, l[0], l[1], l[2], l[3], d),
+                faintScore(luma, w, h, l[0], l[1], l[2], l[3], df) * (ACCEPT / FAINT_ACCEPT),
+            )
+            // Every position across the box whose line is a real edge with the
+            // other sheet's print beyond it. Text-block margins of the top
+            // page qualify too, so the outermost group wins: the page edge is
+            // always outside its own text.
+            val hits = ArrayList<FloatArray>() // t1, t2, score
             var t1 = 0.30f
-            while (t1 <= 0.86f) {
+            while (t1 <= 0.901f) {
+                var bestS = 0.0; var bestT2 = t1
                 var dt = -0.06f
                 while (dt <= 0.061f) {
-                    val t2 = t1 + dt
-                    // points at fraction t from the far side towards the off-frame side
-                    val ax = x[oi] + (x[i] - x[oi]) * t1; val ay = y[oi] + (y[i] - y[oi]) * t1
-                    val bx = x[oj] + (x[j] - x[oj]) * t2; val by = y[oj] + (y[j] - y[oj]) * t2
-                    val s = foldScore(luma, w, h, ax, ay, bx, by, d)
-                    if (s > bestScore) {
-                        bestScore = s
-                        best = floatArrayOf(i.toFloat(), ax, ay, bx, by)
-                    }
+                    val s = score(line(t1, t1 + dt))
+                    if (s > bestS) { bestS = s; bestT2 = t1 + dt }
                     dt += 0.01f
+                }
+                if (bestS >= ACCEPT) {
+                    val l = line(t1, bestT2)
+                    if (inkBeyond(luma, w, h, l, x[i], y[i], x[j], y[j]) >= INK) {
+                        hits.add(floatArrayOf(t1, bestT2, bestS.toFloat()))
+                    }
                 }
                 t1 += 0.01f
             }
+            if (hits.isEmpty()) continue
+            // outermost group of neighbouring positions
+            var k = hits.size - 1
+            while (k > 0 && hits[k][0] - hits[k - 1][0] <= 0.025f) k--
+            val group = hits.subList(k, hits.size)
+            val seed = group.maxByOrNull { it[2] }!!
+            // fine search around the best position of that group
+            var best = seed[2].toDouble(); var bt1 = seed[0]; var bt2 = seed[1]
+            var a = -0.012f
+            while (a <= 0.0121f) {
+                var b = -0.012f
+                while (b <= 0.0121f) {
+                    val s = score(line(seed[0] + a, seed[1] + b))
+                    if (s > best) { best = s; bt1 = seed[0] + a; bt2 = seed[1] + b }
+                    b += 0.003f
+                }
+                a += 0.003f
+            }
+            if (bt1 > resultT) {
+                val l = line(bt1, bt2)
+                result = floatArrayOf(i.toFloat(), l[0], l[1], l[2], l[3])
+                resultT = bt1
+            }
         }
-        val b = best ?: return q
-        if (bestScore < ACCEPT) return q
+        val b = result ?: return q
         val i = b[0].toInt(); val j = (i + 1) % 4
         val nx = x.copyOf(); val ny = y.copyOf()
         nx[i] = b[1]; ny[i] = b[2]; nx[j] = b[3]; ny[j] = b[4]
@@ -67,6 +106,79 @@ internal object LiveQuadSpread {
             PointF(nx[0] / w, ny[0] / h), PointF(nx[1] / w, ny[1] / h),
             PointF(nx[2] / w, ny[2] / h), PointF(nx[3] / w, ny[3] / h),
         )
+    }
+
+    /**
+     * Share of dark (printed) pixels between the line [l] and the off-frame
+     * side a-b: the sheet beyond a real page edge carries print; a blank page
+     * margin running off the frame does not.
+     */
+    private fun inkBeyond(luma: ByteArray, w: Int, h: Int, l: FloatArray,
+                          ax: Float, ay: Float, bx: Float, by: Float): Double {
+        val v = ArrayList<Int>()
+        val n = 24
+        for (u in 0 until n) for (s in 0 until n) {
+            val fu = (u + 0.5f) / n; val fs = (s + 0.5f) / n
+            // bilinear point in the quad (l0, a, b, l1)
+            val tx = l[0] + (ax - l[0]) * fs; val ty = l[1] + (ay - l[1]) * fs
+            val bx2 = l[2] + (bx - l[2]) * fs; val by2 = l[3] + (by - l[3]) * fs
+            val px = (tx + (bx2 - tx) * fu).roundToInt(); val py = (ty + (by2 - ty) * fu).roundToInt()
+            if (px in 0 until w && py in 0 until h) v.add(luma[py * w + px].toInt() and 0xFF)
+        }
+        if (v.size < 50) return 0.0
+        val sorted = v.sorted()
+        val paper = sorted[(sorted.size * 0.8).toInt().coerceAtMost(sorted.size - 1)]
+        // beyond the line must be mostly paper (another sheet), not desk
+        if (sorted[sorted.size / 2] < paper - 40) return 0.0
+        return v.count { it < paper - 45 }.toDouble() / v.size
+    }
+
+    /**
+     * Two white sheets, one on the other, with no shadow between them: the
+     * brightness changes by only 2–3 levels across the top sheet's edge. Each
+     * point compares the medians of short runs on both sides, so noise and
+     * print cancel; the step must keep its sign along most of the line.
+     */
+    internal fun faintScore(luma: ByteArray, w: Int, h: Int, ax: Float, ay: Float, bx: Float, by: Float, d: Int): Double {
+        val dx = bx - ax; val dy = by - ay
+        val len = hypot(dx, dy)
+        if (len < 20f) return 0.0
+        val ux = dx / len; val uy = dy / len
+        val nx = -uy; val ny = ux
+        fun at(px: Float, py: Float): Int {
+            val ix = px.roundToInt(); val iy = py.roundToInt()
+            return if (ix in 0 until w && iy in 0 until h) luma[iy * w + ix].toInt() and 0xFF else -1
+        }
+        val n = 40
+        var total = 0; var pos = 0; var neg = 0
+        val l = IntArray(5); val r = IntArray(5)
+        for (s in 0 until n) {
+            val t = 0.05f + 0.9f * (s + 0.5f) / n
+            val px = ax + dx * t; val py = ay + dy * t
+            var best = 0; var found = false
+            for (sh in -1..1) {
+                var c = 0
+                for (a in -2..2) {
+                    val cx = px + ux * a + nx * sh; val cy = py + uy * a + ny * sh
+                    val v1 = at(cx - nx * d, cy - ny * d); val v2 = at(cx + nx * d, cy + ny * d)
+                    if (v1 < 0 || v2 < 0) continue
+                    l[c] = v1; r[c] = v2; c++
+                }
+                if (c < 3) continue
+                found = true
+                val st = median(r, c) - median(l, c)
+                if (abs(st) > abs(best)) best = st
+            }
+            if (!found) continue
+            total++
+            if (best >= 2) pos++ else if (best <= -2) neg++
+        }
+        if (total < n * 0.7) return 0.0
+        return max(pos, neg).toDouble() / total
+    }
+
+    private fun median(a: IntArray, n: Int): Int {
+        val c = a.copyOf(n); c.sort(); return c[n / 2]
     }
 
     /** Page-like proportions (A-series, letter, legal, receipts excluded). */

@@ -105,15 +105,6 @@ Uint8List _luminance(Uint8List p, int w, int h) {
   return (l, hgh);
 }
 
-void _saturate(Uint8List p, double amount) {
-  for (var i = 0; i < p.length; i += 4) {
-    final l = (p[i] * 77 + p[i + 1] * 150 + p[i + 2] * 29) >> 8;
-    p[i] = _clamp(l + (p[i] - l) * amount);
-    p[i + 1] = _clamp(l + (p[i + 1] - l) * amount);
-    p[i + 2] = _clamp(l + (p[i + 2] - l) * amount);
-  }
-}
-
 void _stretch(Uint8List p, int lo, int hi, {double gamma = 1}) {
   final lut = Uint8List(256);
   for (var v = 0; v < 256; v++) {
@@ -129,36 +120,99 @@ void _stretch(Uint8List p, int lo, int hi, {double gamma = 1}) {
   }
 }
 
-/// Contrast stretch on brightness that keeps colours: text goes black and
-/// paper white, but a green title band or a blue stamp stays green / blue
-/// instead of being crushed to black (what a per-channel stretch did when
-/// the band made up the darkest 1 % of the page).
-void _stretchKeepColour(Uint8List p, int lo, int hi, {double gamma = 1}) {
+/// Contrast for documents that keeps colours, the way CamScanner's
+/// Enhance does: only grey pixels (text, lines) get the strong black/white
+/// stretch. Coloured pixels — a green title band, a logo, a blue stamp,
+/// coloured ink — keep their brightness (a little darker so white text on a
+/// band stays readable) and get more saturation. A band is usually about as
+/// dark as the text, so a stretch on brightness alone turned it black.
+void _documentContrast(Uint8List p, int w, int h,
+    {required int hi, required int maxLo, double gamma = 1, double colourDark = .85, double satBoost = .6}) {
+  final n = w * h;
+  // chroma, smoothed a little so JPEG colour noise doesn't speckle bands
+  final chroma = Uint8List(n);
+  for (var i = 0, j = 0; j < n; i += 4, j++) {
+    final r = p[i], g = p[i + 1], b = p[i + 2];
+    chroma[j] = math.max(r, math.max(g, b)) - math.min(r, math.min(g, b));
+  }
+  final ch = _box(chroma, w, h, 2);
+  // black point from grey pixels only
+  final hist = List<int>.filled(256, 0);
+  var greys = 0;
+  for (var i = 0, j = 0; j < n; i += 4, j++) {
+    if (ch[j] < 15) {
+      hist[(p[i] * 77 + p[i + 1] * 150 + p[i + 2] * 29) >> 8]++;
+      greys++;
+    }
+  }
+  var lo = 0;
+  if (greys > 100) {
+    var acc = 0;
+    while (lo < 255 && (acc += hist[lo]) < greys * .01) {
+      lo++;
+    }
+  }
+  lo = math.min(lo, maxLo);
   final lut = Float32List(256);
   for (var v = 0; v < 256; v++) {
     var t = ((v - lo) / math.max(1, hi - lo)).clamp(0.0, 1.0);
     if (gamma != 1) t = math.pow(t, gamma).toDouble();
     lut[v] = t * 255;
   }
-  for (var i = 0; i < p.length; i += 4) {
+  final keep = 255 / hi * colourDark;
+  for (var i = 0, j = 0; j < n; i += 4, j++) {
     final r = p[i], g = p[i + 1], b = p[i + 2];
     final l = (r * 77 + g * 150 + b * 29) >> 8;
-    var t = lut[l];
-    final chroma = math.max(r, math.max(g, b)) - math.min(r, math.min(g, b));
-    final colour = ((chroma - 25) / 35).clamp(0.0, 1.0);
-    if (colour > 0) t = math.max(t, l * 0.55 * colour);
-    if (l >= hi) {
-      // paper: straight to white
+    final wc = ((ch[j] - 10) / 20).clamp(0.0, 1.0);
+    if (l >= hi && wc < .5) {
       p[i] = 255;
       p[i + 1] = 255;
       p[i + 2] = 255;
       continue;
     }
-    final k = t / math.max(1, l);
-    p[i] = _clamp(r * k);
-    p[i + 1] = _clamp(g * k);
-    p[i + 2] = _clamp(b * k);
+    final target = lut[l] * (1 - wc) + math.min(255.0, l * keep) * wc;
+    final k = target / math.max(1, l);
+    var nr = r * k, ng = g * k, nb = b * k;
+    if (wc > 0) {
+      final nl = (nr * 77 + ng * 150 + nb * 29) / 256;
+      final a = 1 + satBoost * wc;
+      nr = nl + (nr - nl) * a;
+      ng = nl + (ng - nl) * a;
+      nb = nl + (nb - nl) * a;
+    }
+    p[i] = _clamp(nr);
+    p[i + 1] = _clamp(ng);
+    p[i + 2] = _clamp(nb);
   }
+}
+
+/// Box mean with radius [r] (separable, edges clamped).
+Uint8List _box(Uint8List src, int w, int h, int r) {
+  final tmp = Uint8List(w * h);
+  final out = Uint8List(w * h);
+  final span = 2 * r + 1;
+  for (var y = 0; y < h; y++) {
+    final row = y * w;
+    var sum = 0;
+    for (var k = -r; k <= r; k++) {
+      sum += src[row + k.clamp(0, w - 1)];
+    }
+    for (var x = 0; x < w; x++) {
+      tmp[row + x] = sum ~/ span;
+      sum += src[row + math.min(w - 1, x + r + 1)] - src[row + math.max(0, x - r)];
+    }
+  }
+  for (var x = 0; x < w; x++) {
+    var sum = 0;
+    for (var k = -r; k <= r; k++) {
+      sum += tmp[k.clamp(0, h - 1) * w + x];
+    }
+    for (var y = 0; y < h; y++) {
+      out[y * w + x] = sum ~/ span;
+      sum += tmp[math.min(h - 1, y + r + 1) * w + x] - tmp[math.max(0, y - r) * w + x];
+    }
+  }
+  return out;
 }
 
 /// Removes a colour cast: the brightest 15 % (the paper) is made neutral.
@@ -222,14 +276,11 @@ Uint8List applyScanFilter((Uint8List, int, int, int) args) {
       // CamScanner-style: neutral, evenly lit white paper; colours kept.
       _whiteBalance(p, w, h);
       _flattenLighting(p, w, h);
-      final (lo, _) = _percentiles(_luminance(p, w, h), 0.01, 0.99);
-      _stretchKeepColour(p, math.min(lo, 170), 236, gamma: 1.05);
-      _saturate(p, 1.2);
+      _documentContrast(p, w, h, hi: 236, maxLo: 130, gamma: 1.05);
     case ScanFilter.magic:
       _flattenLighting(p, w, h);
-      final (lo, _) = _percentiles(_luminance(p, w, h), 0.01, 0.99);
-      _stretchKeepColour(p, math.min(lo, 180), 232, gamma: 1.1); // paper (≈240) -> pure white
-      _saturate(p, 1.3);
+      // paper (≈240) -> pure white, colours livelier than Auto Enhance
+      _documentContrast(p, w, h, hi: 232, maxLo: 140, gamma: 1.1, colourDark: .9, satBoost: .9);
     case ScanFilter.noShadow:
       _flattenLighting(p, w, h);
       final (lo, _) = _percentiles(_luminance(p, w, h), 0.01, 0.99);

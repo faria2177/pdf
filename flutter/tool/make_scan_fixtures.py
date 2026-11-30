@@ -134,6 +134,18 @@ def scene_header(W, H):
     return np.clip(img, 0, 255).astype(np.uint8), quad, 297 / 210
 
 
+def scene_overlap(W, H):
+    """A form lying on another printed sheet that runs off the right edge;
+    no shadow between them, only ~4 levels of brightness difference."""
+    img = background(W, H, base=(70, 72, 78))
+    under = page_texture(1240, 1754) * .985
+    under[:, :700] = 240 * .985          # its print is only on the far right
+    img = paste(img, under, [(W * .30, H * .11), (W * 1.25, H * .12), (W * 1.27, H * .90), (W * .28, H * .89)])
+    quad = [(W * .06, H * .14), (W * .74, H * .15), (W * .76, H * .88), (W * .04, H * .87)]
+    img = paste(img, page_texture(1240, 1754), quad)
+    return np.clip(img, 0, 255).astype(np.uint8), quad, 297 / 210
+
+
 def scene_guide(W, H):
     """Card held in the camera's guide frame, with a sheet of paper above it
     and a dark notebook below — things a full-frame detector grabs first."""
@@ -174,11 +186,14 @@ def main():
         ('guide_card_with_clutter_exif6', (3000, 4000), 'guide', True),
         ('open_form_spread_exif6', (3000, 4000), 'spread', True),
         ('form_green_header_exif6', (3000, 4000), 'header', True),
+        ('form_on_printed_sheet_exif6', (3000, 4000), 'overlap', True),
     ]:
         if kind == 'guide':
             img, quad, aspect = scene_guide(W, H)
         elif kind == 'page':
             img, quad, aspect = scene_page(W, H)
+        elif kind == 'overlap':
+            img, quad, aspect = scene_overlap(W, H)
         elif kind == 'header':
             img, quad, aspect = scene_header(W, H)
         elif kind == 'spread':
@@ -187,7 +202,7 @@ def main():
             img, quad, aspect = scene_card(W, H, kind == 'sideways', tilt=3.0)
         data = encode(img, exif6)
         flat = [v for (x, y) in quad for v in (x / W, y / H)]
-        scenes[name] = (data, flat, aspect, kind not in ('page', 'spread', 'header'))
+        scenes[name] = (data, flat, aspect, kind not in ('page', 'spread', 'header', 'overlap'))
         if '--jpg' in sys.argv:
             d = sys.argv[sys.argv.index('--jpg') + 1]
             os.makedirs(d, exist_ok=True)
