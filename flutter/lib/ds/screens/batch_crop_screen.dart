@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
 
 import '../services/document_edges.dart';
@@ -127,6 +128,12 @@ class _BatchCropScreenState extends State<BatchCropScreen> {
   ];
   final Map<int, Uint8List> _bytes = {};
   final Map<int, double> _ratios = {};
+  /// Decoded pages for the magnifier.
+  final Map<int, ui.Image> _images = {};
+  /// The detected outline of each page: a dragged corner released near it
+  /// snaps back onto it (CamScanner-style magnetic corners).
+  final Map<int, List<Offset>> _auto = {};
+  int? _drag;
   int _index = 0;
   bool _working = false;
   String _hint = 'Drag the four corners or edge handles.';
@@ -147,10 +154,13 @@ class _BatchCropScreenState extends State<BatchCropScreen> {
       final codec = await ui.instantiateImageCodec(bytes);
       final frame = await codec.getNextFrame();
       final ratio = frame.image.width / frame.image.height;
-      frame.image.dispose();
       codec.dispose();
-      if (!mounted) return;
+      if (!mounted) {
+        frame.image.dispose();
+        return;
+      }
       setState(() {
+        _images[index] = frame.image;
         _bytes[index] = bytes;
         _ratios[index] = ratio;
         final hint = widget.capturedCornerHints[index];
@@ -161,12 +171,32 @@ class _BatchCropScreenState extends State<BatchCropScreen> {
           // hidden "Use captured outline" tap previously saved the WHOLE
           // original instead of cropping the selected notebook page.
           _edits[index].restoreCapturedOutline(hint);
+          _auto[index] = [...hint];
           if (index == _index) {
             _hint = 'Camera green corners selected. Review or drag them, '
                 'then tap Done to crop this exact document.';
           }
         }
       });
+      if (hint != null && hint.length == 4 && CropQuad(hint).isValid &&
+          !widget.manualOnlyCameraPages.contains(index)) {
+        // Make the camera corners exact on the full photo (in the background).
+        DocumentEdges.refineCapturedOutline(widget.imagePaths[index], hint,
+                preferIdCardBounds: widget.preferIdCardBounds)
+            .then((better) {
+          if (better == null || !mounted) return;
+          final edit = _edits[index];
+          // only while the user still looks at the untouched camera outline
+          final untouched = edit.corners.length == 4 &&
+              [for (var i = 0; i < 4; i++) (edit.corners[i] - hint[i]).distance < 1e-6].every((e) => e);
+          if (!untouched) return;
+          setState(() {
+            edit.corners..clear()..addAll(better);
+            _auto[index] = [...better];
+            if (index == _index) _hint = 'Corners fitted to the page edges. Review before Done.';
+          });
+        });
+      }
       if (widget.manualOnlyCameraPages.contains(index)) {
         if (index == _index && mounted) {
           setState(() => _hint = 'Camera outline could not be aligned with '
@@ -224,6 +254,7 @@ class _BatchCropScreenState extends State<BatchCropScreen> {
         return false;
       } else {
         setState(() {
+          _auto[index] = [...points];
           _edits[index].corners..clear()..addAll(points);
           _edits[index].confirmed = true;
           _edits[index].fullImageSelected = false;
@@ -445,6 +476,47 @@ class _BatchCropScreenState extends State<BatchCropScreen> {
     ));
   }
 
+  @override
+  void dispose() {
+    for (final img in _images.values) {
+      img.dispose();
+    }
+    super.dispose();
+  }
+
+  /// On release: a corner close to the detected outline or to the photo's
+  /// edge snaps onto it, with a tick.
+  void _endDrag(int handle) {
+    final edit = _edits[_index];
+    var snapped = false;
+    if (handle < 4) {
+      final auto = _auto[_index];
+      final p = edit.corners[handle];
+      Offset? target;
+      if (auto != null && (auto[handle] - p).distance < .035) target = auto[handle];
+      var e = target ?? p;
+      double edge(double v) => v < .015 ? 0 : (v > .985 ? 1 : v);
+      e = Offset(edge(e.dx), edge(e.dy));
+      if (e != p) {
+        final proposal = [...edit.corners]..[handle] = e;
+        if (CropQuad(proposal).isValid) {
+          edit.corners[handle] = e;
+          snapped = true;
+        }
+      }
+    }
+    if (snapped) HapticFeedback.selectionClick();
+    setState(() => _drag = null);
+  }
+
+  void _toggleAutoAll() {
+    if (_edits[_index].fullImageSelected) {
+      _autoCrop();
+    } else {
+      _selectAllOfCurrentImage();
+    }
+  }
+
   Widget _tool(IconData icon, String title, VoidCallback action) =>
       Expanded(child: InkWell(onTap: _working ? null : action,
         child: Column(mainAxisAlignment: MainAxisAlignment.center,
@@ -498,13 +570,20 @@ class _BatchCropScreenState extends State<BatchCropScreen> {
                       child: Stack(children: [
                         Positioned.fill(child: Image.memory(bytes, fit: BoxFit.fill)),
                         Positioned.fill(child: CustomPaint(
-                          painter: _BatchCropOverlay(edit.corners))),
+                          painter: _BatchCropOverlay(edit.corners, active: _drag))),
                         for (var handle = 0; handle < 8; handle++)
                           Positioned(
                             left: edit.handles[handle].dx * width - 18,
                             top: edit.handles[handle].dy * height - 18,
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
+                              onPanStart: (_) {
+                                if (_working) return;
+                                HapticFeedback.selectionClick();
+                                setState(() => _drag = handle);
+                              },
+                              onPanEnd: (_) => _endDrag(handle),
+                              onPanCancel: () => _endDrag(handle),
                               onPanUpdate: (details) {
                                 if (_working) return;
                                 final moved = edit.updateHandle(handle,
@@ -513,15 +592,32 @@ class _BatchCropScreenState extends State<BatchCropScreen> {
                                 if (moved) setState(() {});
                               },
                               child: SizedBox(width: 36, height: 36,
-                                child: Center(child: Container(
-                                  width: handle < 4 ? 13 : 19,
-                                  height: handle < 4 ? 13 : 7,
-                                  decoration: BoxDecoration(color: Colors.white,
-                                    borderRadius: BorderRadius.circular(7),
-                                    border: Border.all(color: dsTeal, width: 2)),
+                                child: Center(child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 120),
+                                  width: handle < 4 ? (_drag == handle ? 22 : 16) : 22,
+                                  height: handle < 4 ? (_drag == handle ? 22 : 16) : 8,
+                                  decoration: BoxDecoration(
+                                    color: _drag == handle ? dsTeal : Colors.white,
+                                    borderRadius: BorderRadius.circular(11),
+                                    border: Border.all(color: dsTeal, width: 2.5),
+                                    boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 3)]),
                                 ))),
                             ),
                           ),
+                        // Magnifier while a handle is dragged, on the side away
+                        // from the finger.
+                        if (_drag != null && _images[_index] != null)
+                          Builder(builder: (_) {
+                            final p = edit.handles[_drag!];
+                            const size = 116.0;
+                            final left = p.dx > .5 ? 10.0 : width - size - 10;
+                            final top = p.dy > .55 ? 10.0 : height - size - 10;
+                            return Positioned(left: left, top: top,
+                              child: IgnorePointer(child: SizedBox(width: size, height: size,
+                                child: CustomPaint(painter: _LoupePainter(
+                                  _images[_index]!, p, edit.corners,
+                                  viewScale: width / _images[_index]!.width)))));
+                          }),
                       ])));
           },
         ))),
@@ -551,8 +647,11 @@ class _BatchCropScreenState extends State<BatchCropScreen> {
           child: Row(children: [
             _tool(Icons.rotate_left, 'Left', () => _rotate(3)),
             _tool(Icons.rotate_right, 'Right', () => _rotate(1)),
-            _tool(Icons.crop_free, 'Auto Crop', () => _autoCrop()),
-            _tool(Icons.select_all, 'All', _selectAllOfCurrentImage),
+            // CamScanner's single toggle: All <-> Auto
+            edit.fullImageSelected
+                ? _tool(Icons.crop_free, 'Auto', _toggleAutoAll)
+                : _tool(Icons.select_all, 'All', _toggleAutoAll),
+            _tool(Icons.auto_fix_high, 'Detect again', () => _autoCrop()),
           ])),
         Container(height: 48, color: const Color(0xFF27292C),
           child: Row(children: [
@@ -570,8 +669,9 @@ class _BatchCropScreenState extends State<BatchCropScreen> {
 }
 
 class _BatchCropOverlay extends CustomPainter {
-  const _BatchCropOverlay(this.corners);
+  const _BatchCropOverlay(this.corners, {this.active});
   final List<Offset> corners;
+  final int? active;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -580,19 +680,69 @@ class _BatchCropOverlay extends CustomPainter {
     final border = Path()..moveTo(mapped[0].dx, mapped[0].dy);
     for (final point in mapped.skip(1)) { border.lineTo(point.dx, point.dy); }
     border.close();
-    canvas.drawPath(border, Paint()..color = dsTeal.withValues(alpha: .13));
+    // darken everything outside the crop, like CamScanner
+    final outside = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRect(Offset.zero & size)
+      ..addPath(border, Offset.zero);
+    canvas.drawPath(outside, Paint()..color = const Color(0x8C000000));
     canvas.drawPath(border, Paint()..color = dsTeal
-        ..strokeWidth = 2.5..style = PaintingStyle.stroke);
-    final grid = Paint()..color = Colors.white.withValues(alpha: .6)
-        ..strokeWidth = .7;
-    for (var n = 1; n < 3; n++) {
-      canvas.drawLine(Offset.lerp(mapped[0], mapped[3], n / 3)!,
-          Offset.lerp(mapped[1], mapped[2], n / 3)!, grid);
-      canvas.drawLine(Offset.lerp(mapped[0], mapped[1], n / 3)!,
-          Offset.lerp(mapped[3], mapped[2], n / 3)!, grid);
+        ..strokeWidth = 2.5..style = PaintingStyle.stroke..strokeJoin = StrokeJoin.round);
+    if (active != null) {
+      final grid = Paint()..color = Colors.white.withValues(alpha: .55)
+          ..strokeWidth = .7;
+      for (var n = 1; n < 3; n++) {
+        canvas.drawLine(Offset.lerp(mapped[0], mapped[3], n / 3)!,
+            Offset.lerp(mapped[1], mapped[2], n / 3)!, grid);
+        canvas.drawLine(Offset.lerp(mapped[0], mapped[1], n / 3)!,
+            Offset.lerp(mapped[3], mapped[2], n / 3)!, grid);
+      }
     }
   }
 
   @override
   bool shouldRepaint(covariant _BatchCropOverlay old) => true;
+}
+
+/// Round magnifier: the photo around the dragged handle at 2.6×, with the
+/// crop lines and a crosshair, so a corner can be put exactly on the page's
+/// corner under the finger.
+class _LoupePainter extends CustomPainter {
+  _LoupePainter(this.image, this.point, this.corners, {required this.viewScale});
+  final ui.Image image;
+  final Offset point; // normalized
+  final List<Offset> corners; // normalized
+  final double viewScale; // view px per image px
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const zoom = 2.6;
+    final r = size.width / 2;
+    final iw = image.width.toDouble(), ih = image.height.toDouble();
+    final span = size.width / (zoom * viewScale); // image px shown
+    final cx = point.dx * iw, cy = point.dy * ih;
+    final src = Rect.fromCenter(center: Offset(cx, cy), width: span, height: span);
+    final circle = Path()..addOval(Offset.zero & size);
+    canvas.save();
+    canvas.clipPath(circle);
+    canvas.drawColor(const Color(0xFF141517), BlendMode.src);
+    canvas.drawImageRect(image, src, Offset.zero & size,
+        Paint()..filterQuality = FilterQuality.medium);
+    Offset map(Offset n) => Offset((n.dx * iw - src.left) / span * size.width,
+        (n.dy * ih - src.top) / span * size.height);
+    final path = Path()..moveTo(map(corners[0]).dx, map(corners[0]).dy);
+    for (final c in corners.skip(1)) { path.lineTo(map(c).dx, map(c).dy); }
+    path.close();
+    canvas.drawPath(path, Paint()..color = dsTeal..strokeWidth = 2..style = PaintingStyle.stroke);
+    final cross = Paint()..color = Colors.white..strokeWidth = 1.2;
+    canvas.drawLine(Offset(r - 10, r), Offset(r + 10, r), cross);
+    canvas.drawLine(Offset(r, r - 10), Offset(r, r + 10), cross);
+    canvas.restore();
+    canvas.drawCircle(Offset(r, r), r - 1.5, Paint()..color = Colors.white
+        ..style = PaintingStyle.stroke..strokeWidth = 3);
+  }
+
+  @override
+  bool shouldRepaint(covariant _LoupePainter old) =>
+      true;
 }

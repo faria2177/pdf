@@ -595,6 +595,41 @@ class DocumentEdges {
     }
   }
 
+  /// The camera's live green corners, made precise on the captured photo
+  /// (CamScanner does this after the shutter). The still detectors run on the
+  /// photo; their outline is taken only if every corner lies close to the
+  /// camera's (so a different object — cloth, a bigger sheet — never replaces
+  /// what the user saw). Otherwise the camera outline itself gets the
+  /// fold / header-band corrections. Null when nothing better was found.
+  static Future<List<Offset>?> refineCapturedOutline(String imagePath, List<Offset> hint,
+      {bool preferIdCardBounds = false}) async {
+    if (hint.length != 4) return null;
+    try {
+      final found = await detectSafeStillOutline(imagePath,
+          preferIdCardBounds: preferIdCardBounds, galleryDetectors: false);
+      final pts = found?.quad?.points;
+      if (pts != null && pts.length == 4) {
+        var close = true;
+        var moved = false;
+        for (var i = 0; i < 4; i++) {
+          final d = (pts[i] - hint[i]).distance;
+          if (d > .06) close = false;
+          if (d > .004) moved = true;
+        }
+        if (close && moved && CropQuad(pts).isValid) return pts;
+        if (close) return null;
+      }
+      final q = Quad(topLeft: hint[0], topRight: hint[1], bottomRight: hint[2], bottomLeft: hint[3]);
+      final fixed = await _splitSpread(imagePath, ImageDetection(quad: q, imageSize: const Size(1, 1)));
+      final f = fixed.quad;
+      if (f == null || identical(fixed.quad, q)) return null;
+      final out = [f.topLeft, f.topRight, f.bottomRight, f.bottomLeft];
+      return CropQuad(out).isValid ? out : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<ImageDetection> _splitSpread(String imagePath, ImageDetection d) async {
     final q = d.quad;
     if (q == null) return d;
