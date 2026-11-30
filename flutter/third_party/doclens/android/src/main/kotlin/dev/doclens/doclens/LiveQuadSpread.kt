@@ -163,11 +163,33 @@ internal object LiveQuadSpread {
             return if (ix in 0 until w && iy in 0 until h) luma[iy * w + ix].toInt() and 0xFF else -1
         }
         val n = 40
+        // paper level around the line
+        val ref = ArrayList<Int>()
+        for (s in 0 until n) {
+            val t = 0.05f + 0.9f * (s + 0.5f) / n
+            for (o in intArrayOf(-6, 6)) {
+                val p = at(ax + dx * t + nx * o, ay + dy * t + ny * o)
+                if (p >= 0) ref.add(p)
+            }
+        }
+        if (ref.size < 20) return 0.0
+        ref.sort()
+        val paper = ref[(ref.size * 0.8).toInt().coerceAtMost(ref.size - 1)]
         var total = 0; var pos = 0; var neg = 0
         val l = IntArray(5); val r = IntArray(5)
         for (s in 0 until n) {
             val t = 0.05f + 0.9f * (s + 0.5f) / n
             val px = ax + dx * t; val py = ay + dy * t
+            // Only rows of blank paper count: where print comes close to the
+            // line, the step is the print, not an edge (a block of text whose
+            // lines all start at the same x looks like an edge otherwise).
+            var printed = false
+            for (o in -8..8) {
+                if (abs(o) < 3) continue
+                val p = at(px + nx * o, py + ny * o)
+                if (p in 0 until paper - 40) { printed = true; break }
+            }
+            if (printed) continue
             var best = 0; var found = false
             for (sh in -1..1) {
                 var c = 0
@@ -186,7 +208,7 @@ internal object LiveQuadSpread {
             total++
             if (best >= 2) pos++ else if (best <= -2) neg++
         }
-        if (total < n * 0.7) return 0.0
+        if (total < 16) return 0.0
         return max(pos, neg).toDouble() / total
     }
 
