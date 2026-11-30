@@ -110,7 +110,8 @@ def scene_spread(W, H):
     """Open two-page form: the right page runs off the frame, a soft fold
     shadow between them. Only the left page is the document."""
     img = background(W, H, base=(92, 78, 64))
-    left = [(W * .08, H * .16), (W * .62, H * .14), (W * .63, H * .86), (W * .05, H * .87)]
+    # A4 in the 3000x4000 photo: ~2050 x 2900 px
+    left = [(W * .05, H * .15), (W * .72, H * .13), (W * .73, H * .86), (W * .03, H * .87)]
     right = [left[1], (W * 1.18, H * .12), (W * 1.2, H * .85), left[2]]
     img = paste(img, page_texture(1240, 1754) * .97, right)
     img = paste(img, page_texture(1240, 1754), left)
