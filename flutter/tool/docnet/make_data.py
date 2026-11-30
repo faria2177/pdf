@@ -326,12 +326,69 @@ def stack_under(rng, bg, quad):
     return bg
 
 
+# Share of samples showing an open two-page form / book whose second page
+# runs off the frame: only the fully visible page is the document (the
+# fold, not the frame edge, is its side). Set with SPREAD_RATE.
+SPREAD_RATE = float(os.environ.get('SPREAD_RATE', '0.15'))
+
+
+def spread_scene(rng, bg):
+    """Two pages joined at a fold; returns image and the mask of the page
+    that is fully in view."""
+    h, w = bg.shape[:2]
+    dw = rng.uniform(.5, .72)
+    dh = min(.96, dw * (w / h) * rng.uniform(1.25, 1.5))
+    x0 = rng.uniform(.03, .2)
+    if x0 + 2 * dw < 1.08:
+        dw = (1.08 - x0) / 2
+    y0 = rng.uniform(max(.02, .5 - dh / 2 - .1), min(.98 - dh, .5 - dh / 2 + .1)) if dh < .96 else .02
+    j = lambda: rng.normal(0, .012, 2)
+    tl = np.array([x0, y0]) + j(); bl = np.array([x0, y0 + dh]) + j()
+    tf = np.array([x0 + dw, y0]) + j(); bf = np.array([x0 + dw, y0 + dh]) + j()  # fold ends
+    tr = tf + (tf - tl) * rng.uniform(.95, 1.05) + j(); br = bf + (bf - bl) * rng.uniform(.95, 1.05) + j()
+    doc_q = np.array([tl, tf, bf, bl]); nb_q = np.array([tf, tr, br, bf])
+    allq = np.concatenate([doc_q, nb_q])
+    c = doc_q.mean(0)
+    ang = rng.uniform(-.25, .25)
+    rot = np.array([[np.cos(ang), -np.sin(ang)], [np.sin(ang), np.cos(ang)]])
+    allq = (allq - c) @ rot.T + c
+    if rng.random() < .5:  # neighbour on the left instead
+        allq[:, 0] = 1 - allq[:, 0]
+        allq = allq[[1, 0, 3, 2, 5, 4, 7, 6]]
+    if rng.random() < .2:  # book held sideways: pages stacked vertically
+        allq = allq[:, ::-1].copy()
+        allq = allq[[0, 3, 2, 1, 4, 7, 6, 5]]
+    doc_q, nb_q = allq[:4], allq[4:]
+    kinds = ['page', 'form', 'form']
+    left = document(rng, kinds)
+    right = document(rng, kinds)
+    if left.shape[1] > left.shape[0]:
+        left = cv2.rotate(left, cv2.ROTATE_90_CLOCKWISE)
+    if right.shape[1] > right.shape[0]:
+        right = cv2.rotate(right, cv2.ROTATE_90_CLOCKWISE)
+    right = cv2.resize(right, (left.shape[1], left.shape[0]))
+    if rng.random() < .7:  # same paper, one side a little lighter or darker
+        right = np.clip(right.astype(np.float32) * rng.uniform(.85, 1.08), 0, 255).astype(np.uint8)
+    img, _ = place(rng, bg.astype(np.uint8), right, nb_q)
+    img, mask = place(rng, img.astype(np.uint8), left, doc_q, allow_bend=rng.random() < .5)
+    # the fold: a soft shadow valley along the shared edge
+    if rng.random() < .85:
+        line = np.zeros((h, w), np.float32)
+        p0 = tuple(int(v) for v in doc_q[1] * [w, h]); p1 = tuple(int(v) for v in doc_q[2] * [w, h])
+        cv2.line(line, p0, p1, 1.0, int(rng.integers(1, 4)), cv2.LINE_AA)
+        line = cv2.GaussianBlur(line, (0, 0), rng.uniform(1, 5))
+        line /= max(line.max(), 1e-6)
+        img = img * (1 - rng.uniform(.08, .35) * line)[..., None]
+    return img, mask
+
+
 def sample(rng):
     aspect = rng.choice([4 / 3, 16 / 9, 3 / 4, 9 / 16, 1.0])
     w = 480 if aspect >= 1 else int(480 * aspect)
     h = int(w / aspect) if aspect >= 1 else 480
     bg = background(rng, w, h).astype(np.float32)
-    stacked = rng.random() < STACK_RATE
+    spread = rng.random() < SPREAD_RATE
+    stacked = not spread and rng.random() < STACK_RATE
     doc = document(rng, ['page', 'page', 'form', 'notebook', 'id'] if stacked else None)
     quad = random_quad(rng)
     if stacked:
@@ -342,7 +399,10 @@ def sample(rng):
         bg, _ = place(rng, bg.astype(np.uint8), other, random_quad(rng) + rng.uniform(-.4, .4, 2))
     if rng.random() < .3:
         bg = clutter(rng, bg)
-    img, mask = place(rng, bg.astype(np.uint8), doc, quad, allow_bend=True)
+    if spread:
+        img, mask = spread_scene(rng, bg)
+    else:
+        img, mask = place(rng, bg.astype(np.uint8), doc, quad, allow_bend=True)
     if rng.random() < .15:  # something lying on the page edge
         img = clutter(rng, img)
     # Lighting, colour temperature, shadow band.

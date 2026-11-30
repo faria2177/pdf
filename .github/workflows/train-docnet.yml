@@ -1,4 +1,4 @@
-name: Train DocNet (white page on white pages)
+name: Train DocNet (v2 model, stacks and open two-page forms)
 
 # Retrains the document-mask model used by the live scanner with extra
 # synthetic scenes of a page lying on a stack of other white pages, compares
@@ -35,21 +35,23 @@ jobs:
           python3 tool/docnet/make_data.py /tmp/c.npz 7000 21 &
           python3 tool/docnet/make_data.py /tmp/d.npz 7000 22 &
           STACK_RATE=0.85 python3 tool/docnet/make_data.py /tmp/s.npz 6000 23 &
-          STACK_RATE=0.0 python3 tool/docnet/make_data.py /tmp/val_plain.npz 600 98 &
-          STACK_RATE=1.0 python3 tool/docnet/make_data.py /tmp/val_stack.npz 600 99 &
+          SPREAD_RATE=0.9 python3 tool/docnet/make_data.py /tmp/p.npz 5000 24 &
+          STACK_RATE=0.0 SPREAD_RATE=0.0 python3 tool/docnet/make_data.py /tmp/val_plain.npz 600 98 &
+          STACK_RATE=1.0 SPREAD_RATE=0.0 python3 tool/docnet/make_data.py /tmp/val_stack.npz 600 99 &
+          SPREAD_RATE=1.0 python3 tool/docnet/make_data.py /tmp/val_spread.npz 600 97 &
           wait
       - name: Train
         run: |
-          python3 tool/docnet/train.py /tmp/c.npz /tmp/d.npz /tmp/s.npz --out /tmp/docnet.pt --epochs ${{ inputs.epochs }}
+          python3 tool/docnet/train.py /tmp/c.npz /tmp/d.npz /tmp/s.npz /tmp/p.npz --out /tmp/docnet.pt --epochs ${{ inputs.epochs }}
           E=${{ inputs.epochs }}
           python3 tool/docnet/average.py /tmp/swa.pt $(for i in $(seq $((E-6)) $E); do echo /tmp/docnet.pt.e$i; done)
           python3 tool/docnet/export.py /tmp/swa.pt /tmp/docnet_new
       - name: Compare
         run: |
           echo "== current model" | tee /tmp/report.txt
-          python3 tool/docnet/evaluate.py third_party/doclens/android/src/main/assets/docnet /tmp/val_plain.npz /tmp/val_stack.npz | tee -a /tmp/report.txt
+          python3 tool/docnet/evaluate.py third_party/doclens/android/src/main/assets/docnet /tmp/val_plain.npz /tmp/val_stack.npz /tmp/val_spread.npz | tee -a /tmp/report.txt
           echo "== new model" | tee -a /tmp/report.txt
-          python3 tool/docnet/evaluate.py /tmp/docnet_new /tmp/val_plain.npz /tmp/val_stack.npz | tee -a /tmp/report.txt
+          python3 tool/docnet/evaluate.py /tmp/docnet_new /tmp/val_plain.npz /tmp/val_stack.npz /tmp/val_spread.npz | tee -a /tmp/report.txt
       - name: Print candidate
         # base64 in the log (no branch pushes: the job token cannot write
         # branches that touch workflows)

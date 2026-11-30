@@ -704,13 +704,37 @@ object QuadDetector {
             ?: throw ScannerException.CaptureFailed("Decode failed: $path")
         try {
             val quad = detectInBitmap(upright, polarity, thresholdOffset,
-                preferIdCardBounds)
+                preferIdCardBounds)?.let { if (preferIdCardBounds) it else splitSpread(it, upright) }
             return mapOf(
                 "quad" to quad?.toMap(),
                 "imageSize" to listOf(upright.width.toDouble(), upright.height.toDouble()),
             )
         } finally {
             upright.recycle()
+        }
+    }
+
+    /** Open two-page forms: keep the page fully in view (see [LiveQuadSpread]). */
+    private fun splitSpread(q: Quad, bitmap: Bitmap): Quad {
+        return try {
+            val scale = min(1.0, 512.0 / max(bitmap.width, bitmap.height))
+            val dw = max(32, (bitmap.width * scale).toInt())
+            val dh = max(32, (bitmap.height * scale).toInt())
+            val small = Bitmap.createScaledBitmap(bitmap, dw, dh, true)
+            val px = IntArray(dw * dh)
+            try {
+                small.getPixels(px, 0, dw, 0, 0, dw, dh)
+            } finally {
+                if (small !== bitmap) small.recycle()
+            }
+            val luma = ByteArray(dw * dh)
+            for (i in px.indices) {
+                val p = px[i]
+                luma[i] = ((((p shr 16) and 0xFF) * 77 + ((p shr 8) and 0xFF) * 150 + (p and 0xFF) * 29) shr 8).toByte()
+            }
+            LiveQuadSpread.split(q, luma, dw, dh)
+        } catch (_: Throwable) {
+            q
         }
     }
 

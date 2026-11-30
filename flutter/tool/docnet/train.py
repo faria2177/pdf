@@ -8,6 +8,7 @@ phone with ncnn. Only ncnn-friendly layers: Conv, ReLU, nearest upsample,
 concat.
 """
 import argparse
+import os
 import time
 
 import numpy as np
@@ -23,10 +24,10 @@ def conv(cin, cout, stride=1):
         nn.ReLU(inplace=True))
 
 
-def dw(cin, cout):
-    """Depthwise-separable 3×3."""
+def dw(cin, cout, dilation=1):
+    """Depthwise-separable 3×3 (optionally dilated for a wider view)."""
     return nn.Sequential(
-        nn.Conv2d(cin, cin, 3, 1, 1, groups=cin, bias=False),
+        nn.Conv2d(cin, cin, 3, 1, dilation, dilation=dilation, groups=cin, bias=False),
         nn.BatchNorm2d(cin),
         nn.ReLU(inplace=True),
         nn.Conv2d(cin, cout, 1, bias=False),
@@ -35,25 +36,35 @@ def dw(cin, cout):
 
 
 class DocNet(nn.Module):
+    """v2: wider U-Net, a dilated context block at 10×10 (sees the whole page
+    shape, e.g. a fold across two pages), bilinear upsampling for smoother
+    edges. Uses only Convolution / ConvolutionDepthWise / Interp / Concat in
+    ncnn (the layers libds_docnet.so is built with)."""
+
     def __init__(self):
         super().__init__()
-        self.e1 = nn.Sequential(conv(3, 16, 2), conv(16, 16))           # 80
-        self.e2 = nn.Sequential(conv(16, 32, 2), dw(32, 32))            # 40
-        self.e3 = nn.Sequential(conv(32, 64, 2), dw(64, 64), dw(64, 64))  # 20
-        self.e4 = nn.Sequential(conv(64, 96, 2), dw(96, 96), dw(96, 96))  # 10
-        self.d3 = dw(96 + 64, 64)
-        self.d2 = dw(64 + 32, 32)
-        self.d1 = dw(32 + 16, 16)
-        self.head = nn.Conv2d(16, 1, 1)
+        self.e1 = nn.Sequential(conv(3, 24, 2), conv(24, 24))                # 80
+        self.e2 = nn.Sequential(conv(24, 48, 2), dw(48, 48))                 # 40
+        self.e3 = nn.Sequential(conv(48, 96, 2), dw(96, 96), dw(96, 96))     # 20
+        self.e4 = nn.Sequential(conv(96, 144, 2), dw(144, 144),
+                                dw(144, 144, 2), dw(144, 144, 4), dw(144, 144))  # 10
+        self.d3 = nn.Sequential(dw(144 + 96, 96), dw(96, 96))
+        self.d2 = dw(96 + 48, 48)
+        self.d1 = nn.Sequential(dw(48 + 24, 24), dw(24, 24))
+        self.head = nn.Conv2d(24, 1, 1)
+
+    @staticmethod
+    def up(x):
+        return F.interpolate(x, scale_factor=2.0, mode='bilinear', align_corners=False)
 
     def forward(self, x):
         e1 = self.e1(x)
         e2 = self.e2(e1)
         e3 = self.e3(e2)
         e4 = self.e4(e3)
-        d3 = self.d3(torch.cat([F.interpolate(e4, scale_factor=2.0, mode='nearest'), e3], 1))
-        d2 = self.d2(torch.cat([F.interpolate(d3, scale_factor=2.0, mode='nearest'), e2], 1))
-        d1 = self.d1(torch.cat([F.interpolate(d2, scale_factor=2.0, mode='nearest'), e1], 1))
+        d3 = self.d3(torch.cat([self.up(e4), e3], 1))
+        d2 = self.d2(torch.cat([self.up(d3), e2], 1))
+        d1 = self.d1(torch.cat([self.up(d2), e1], 1))
         return self.head(d1)
 
 
@@ -79,7 +90,9 @@ def augment(x, y):
 
 
 def loss_fn(logits, y):
-    bce = F.binary_cross_entropy_with_logits(logits, y)
+    # Pixels near the page outline count 4× — the corners come from there.
+    edge = (F.max_pool2d(y, 5, 1, 2) - (-F.max_pool2d(-y, 5, 1, 2))).clamp(0, 1)
+    bce = F.binary_cross_entropy_with_logits(logits, y, weight=1 + 3 * edge)
     p = torch.sigmoid(logits)
     inter = (p * y).sum((1, 2, 3))
     dice = 1 - (2 * inter + 1) / (p.sum((1, 2, 3)) + y.sum((1, 2, 3)) + 1)
@@ -95,7 +108,7 @@ def main():
     ap.add_argument('--init', help='start from these weights (fine-tuning)')
     ap.add_argument('--lr', type=float, default=3e-3)
     args = ap.parse_args()
-    torch.set_num_threads(2)
+    torch.set_num_threads(max(2, min(4, os.cpu_count() or 2)))
     torch.manual_seed(0)
     xs, ys = [], []
     for path in args.data:
