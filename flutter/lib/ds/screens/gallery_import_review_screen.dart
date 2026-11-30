@@ -8,6 +8,8 @@ import 'package:path_provider/path_provider.dart';
 import '../services/document_edges.dart';
 import '../services/image_processor.dart';
 import '../services/paper_region_detector.dart';
+import '../../scan/image_filters.dart' as app_filters;
+import '../services/scan_effect_choice.dart';
 import '../services/scan_workflow.dart';
 import 'batch_crop_screen.dart';
 import '../theme.dart';
@@ -195,10 +197,14 @@ class _GalleryImportReviewScreenState extends State<GalleryImportReviewScreen> {
     final sourcePaths = [for (final i in _orderedSelection) widget.imagePaths[i]];
     setState(() { _busy = true; _progress = 'Detecting document edges…'; });
     try {
+      // Hand the chosen look to the review screen instead of baking it in
+      // (it was applied a second time there).
+      final handOver = ScanEffectChoice.reviewable(_filter);
+      ScanEffectChoice.last = handOver ?? app_filters.ScanFilter.original;
       final result = await processGalleryImport(
         sourcePaths: sourcePaths,
         autoCrop: _autoCrop,
-        filter: _filter,
+        filter: handOver != null ? ScanFilter.original : _filter,
         preferIdCardBounds: widget.preferIdCardBounds,
         onProgress: (message) {
           if (mounted) setState(() => _progress = message);

@@ -50,18 +50,20 @@ class BatchCropPageState {
   }
 
   bool updateHandle(int handle, Offset delta) {
+    Offset clamp(Offset p) => Offset(p.dx.clamp(0.0, 1.0), p.dy.clamp(0.0, 1.0));
     final proposal = [...corners];
     if (handle < 4) {
-      proposal[handle] += delta;
+      proposal[handle] = clamp(proposal[handle] + delta);
     } else {
       final a = handle - 4;
       final b = (a + 1) % 4;
-      proposal[a] += delta;
-      proposal[b] += delta;
+      proposal[a] = clamp(proposal[a] + delta);
+      proposal[b] = clamp(proposal[b] + delta);
     }
-    // Reject crossed, inverted or off-image quads while dragging any of the
-    // four corner or four edge-midpoint handles.
-    if (!CropQuad(proposal).isValid) return false;
+    // Every corner and side moves freely (CamScanner style). A crossed or
+    // folded outline is shown in red and Done refuses it, instead of the
+    // handle getting stuck while dragging.
+    if (_same(proposal, corners)) return false;
     corners..clear()..addAll(proposal);
     confirmed = true;
     touched = true;
@@ -82,6 +84,13 @@ class BatchCropPageState {
     confirmed = true;
     touched = true;
     fullImageSelected = other.fullImageSelected;
+    return true;
+  }
+
+  static bool _same(List<Offset> a, List<Offset> b) {
+    for (var i = 0; i < 4; i++) {
+      if (a[i] != b[i]) return false;
+    }
     return true;
   }
 
@@ -429,7 +438,8 @@ class _BatchCropScreenState extends State<BatchCropScreen> {
         if (widget.onlyEdited && !edit.touched) continue;
         if (!edit.confirmed && edit.turns == 0) continue;
         if (edit.confirmed && !CropQuad(edit.corners).isValid) {
-          throw const FormatException('Invalid document corners.');
+          throw FormatException('Page ${i + 1}: the red outline is crossed or folded — '
+              'drag its corners back into a page shape.');
         }
         final source = _bytes[i] ?? await File(widget.imagePaths[i]).readAsBytes();
         output[i] = await ImageProcessor.process(source,
@@ -442,7 +452,7 @@ class _BatchCropScreenState extends State<BatchCropScreen> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Could not apply crop: $error')));
+          content: Text(error is FormatException ? error.message : 'Could not apply crop: $error')));
       }
     } finally {
       if (mounted) setState(() => _working = false);
@@ -570,7 +580,8 @@ class _BatchCropScreenState extends State<BatchCropScreen> {
                       child: Stack(children: [
                         Positioned.fill(child: Image.memory(bytes, fit: BoxFit.fill)),
                         Positioned.fill(child: CustomPaint(
-                          painter: _BatchCropOverlay(edit.corners, active: _drag))),
+                          painter: _BatchCropOverlay(edit.corners, active: _drag,
+                              ok: CropQuad(edit.corners).isValid))),
                         for (var handle = 0; handle < 8; handle++)
                           Positioned(
                             left: edit.handles[handle].dx * width - 18,
@@ -669,9 +680,10 @@ class _BatchCropScreenState extends State<BatchCropScreen> {
 }
 
 class _BatchCropOverlay extends CustomPainter {
-  const _BatchCropOverlay(this.corners, {this.active});
+  const _BatchCropOverlay(this.corners, {this.active, this.ok = true});
   final List<Offset> corners;
   final int? active;
+  final bool ok;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -686,7 +698,7 @@ class _BatchCropOverlay extends CustomPainter {
       ..addRect(Offset.zero & size)
       ..addPath(border, Offset.zero);
     canvas.drawPath(outside, Paint()..color = const Color(0x8C000000));
-    canvas.drawPath(border, Paint()..color = dsTeal
+    canvas.drawPath(border, Paint()..color = ok ? dsTeal : const Color(0xFFFF5252)
         ..strokeWidth = 2.5..style = PaintingStyle.stroke..strokeJoin = StrokeJoin.round);
     if (active != null) {
       final grid = Paint()..color = Colors.white.withValues(alpha: .55)

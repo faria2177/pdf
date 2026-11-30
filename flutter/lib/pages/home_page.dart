@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../ds/services/scan_effect_choice.dart';
 import '../services/file_service.dart';
 import '../services/intent_service.dart';
 import '../services/recent_store.dart';
@@ -344,7 +345,7 @@ class _HomePageState extends State<HomePage> {
     final images = await ScanService.scanDocuments(context);
     if (images.isEmpty || !mounted) return;
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => ScanReviewPage(images: images, initialFilter: ScanFilter.enhance),
+      builder: (_) => ScanReviewPage(images: images, initialFilter: ScanEffectChoice.take() ?? ScanFilter.enhance),
     ));
   }
 
@@ -501,8 +502,8 @@ class _HomePageState extends State<HomePage> {
     if (_tag != null && !store.tags.contains(_tag)) _tag = null;
     final recent = _visible;
     final tools = <_Tool>[
-      _Tool(Icons.document_scanner, 'Scan', 'Filters, crop, multi-page', _scan),
-      _Tool(Icons.badge_outlined, 'ID Card', 'Front & back on one page', _idCard),
+      _Tool(Icons.picture_as_pdf_outlined, 'Open PDF', 'Read, search, bookmarks', _open),
+      _Tool(Icons.compress, 'Compress PDF', 'Smaller files for email', () => _pickThen((p, n) => CompressPage(path: p, name: n))),
       _Tool(Icons.dashboard_customize_outlined, 'Organize pages', 'Reorder, rotate, delete, insert', _organize),
       _Tool(Icons.merge_type, 'Combine files', 'Merge PDFs and images', _combine),
       _Tool(Icons.call_split, 'Split PDF', 'Every N pages or by ranges', () => _split(extract: false)),
@@ -554,36 +555,16 @@ class _HomePageState extends State<HomePage> {
             ),
       body: CustomScrollView(
         slivers: [
+          // The two things people open the app for: big buttons on top.
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             sliver: SliverToBoxAdapter(
-              child: Card(
-                color: scheme.primaryContainer,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: _open,
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Row(
-                      children: [
-                        Icon(Icons.picture_as_pdf, size: 44, color: scheme.onPrimaryContainer),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Open PDF',
-                                  style: Theme.of(context).textTheme.titleLarge?.copyWith(color: scheme.onPrimaryContainer)),
-                              Text('Read, search, bookmarks, thumbnails',
-                                  style: TextStyle(color: scheme.onPrimaryContainer)),
-                            ],
-                          ),
-                        ),
-                        Icon(Icons.chevron_right, color: scheme.onPrimaryContainer),
-                      ],
-                    ),
-                  ),
-                ),
+              child: Row(
+                children: [
+                  Expanded(child: _BigAction(icon: Icons.document_scanner, title: 'Scan', subtitle: 'Documents, multi-page', onTap: _scan)),
+                  const SizedBox(width: 12),
+                  Expanded(child: _BigAction(icon: Icons.badge_outlined, title: 'ID Card', subtitle: 'Front & back on one page', onTap: _idCard)),
+                ],
               ),
             ),
           ),
@@ -800,6 +781,16 @@ class _HomePageState extends State<HomePage> {
                   shareSmallCopy(context, r.path, r.name);
                 },
               ),
+            if (r.isPdf)
+              ListTile(
+                leading: const Icon(Icons.apps),
+                title: const Text('More tools'),
+                subtitle: const Text('Sign, convert, compress, lock, edit…'),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  _docTools(r);
+                },
+              ),
             ListTile(
               leading: Icon(Icons.delete_outline, color: Theme.of(sheet).colorScheme.error),
               title: Text('Delete', style: TextStyle(color: Theme.of(sheet).colorScheme.error)),
@@ -812,6 +803,131 @@ class _HomePageState extends State<HomePage> {
           ],
         )),
       ),
+    );
+  }
+
+  /// Every tool for one document, CamScanner style: no file picking needed.
+  void _docTools(RecentFile r) {
+    Future<void> open(Widget Function(String path, String name) page) async {
+      if (!File(r.path).existsSync()) {
+        toast(context, 'File not found');
+        return;
+      }
+      await Navigator.of(context).push(MaterialPageRoute(builder: (_) => page(r.path, r.name)));
+    }
+
+    final top = <(IconData, String, Color, VoidCallback)>[
+      (Icons.draw_outlined, 'Sign', const Color(0xFF2E9E7A),
+          () => open((p, n) => PdfEditorPage(path: p, name: n, mode: EditorMode.sign))),
+      (Icons.share_outlined, 'Share', const Color(0xFF3B6FE0), () => FileService.shareFiles([(r.path, r.name)])),
+      (Icons.photo_library_outlined, 'PDF to JPG', const Color(0xFF3B6FE0),
+          () => open((p, n) => PdfToImagesPage(path: p, name: n))),
+      (Icons.edit_document, 'Edit PDF', const Color(0xFF2E9E7A), () => open((p, n) => PdfEditorPage(path: p, name: n))),
+    ];
+    final sections = <(String, List<(IconData, String, VoidCallback)>)>[
+      ('Convert', [
+        (Icons.description_outlined, 'To Word', () => open((p, n) => PdfToWordPage(path: p, name: n))),
+        (Icons.table_chart_outlined, 'To Excel', () => open((p, n) => PdfToExcelPage(path: p, name: n))),
+        (Icons.slideshow_outlined, 'To PPT', () => open((p, n) => ExportPage(path: p, name: n, kind: ExportKind.pptx))),
+        (Icons.view_day_outlined, 'Long image', () => open((p, n) => ExportPage(path: p, name: n, kind: ExportKind.longImage))),
+      ]),
+      ('Smart tools', [
+        (Icons.text_snippet_outlined, 'Extract text', () => open((p, n) => ExtractTextPage(path: p, name: n))),
+        (Icons.document_scanner_outlined, 'OCR', () => open((p, n) => OcrPage(path: p, name: n))),
+        (Icons.compress, 'Compress', () => open((p, n) => CompressPage(path: p, name: n))),
+        (Icons.chrome_reader_mode_outlined, 'Read', () => openPdfInViewer(context, r.path, name: r.name)),
+      ]),
+      ('Edit', [
+        (Icons.approval_outlined, 'Stamp', () => open((p, n) => PdfEditorPage(path: p, name: n, mode: EditorMode.stamp))),
+        (Icons.edit_note, 'Fill form', () => open((p, n) => FillFormPage(path: p, name: n))),
+        (Icons.format_list_numbered, 'Page numbers', () => open((p, n) => PageNumbersPage(path: p, name: n))),
+        (Icons.branding_watermark_outlined, 'Watermark',
+            () => open((p, n) => PageNumbersPage(path: p, name: n, watermarkFirst: true))),
+        (Icons.format_color_fill, 'Redact', () => open((p, n) => RedactPage(path: p, name: n))),
+      ]),
+      ('Manage', [
+        (Icons.dashboard_customize_outlined, 'Pages', () => open((p, n) => DocumentPage(path: p, name: n))),
+        (Icons.lock_outline, 'Lock', () => open((p, n) => ProtectPage(path: p, name: n))),
+        (Icons.lock_open, 'Unlock', () => open((p, n) => UnlockPage(path: p, name: n))),
+        (Icons.drive_file_move_outline, 'Move', () => _moveOne(r)),
+        (Icons.sell_outlined, 'Tags', () => _tagOne(r)),
+        (Icons.drive_file_rename_outline, 'Rename', () => _rename(r)),
+      ]),
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheet) {
+        final scheme = Theme.of(sheet).colorScheme;
+        void run(VoidCallback f) {
+          Navigator.pop(sheet);
+          f();
+        }
+
+        Widget item(Widget circle, String label, VoidCallback f) => InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => run(f),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    circle,
+                    const SizedBox(height: 6),
+                    Text(label, textAlign: TextAlign.center, maxLines: 2, style: const TextStyle(fontSize: 12)),
+                  ],
+                ),
+              ),
+            );
+        Widget grid(List<Widget> children) => GridView.count(
+              crossAxisCount: 4,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              childAspectRatio: .9,
+              children: children,
+            );
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(sheet).size.height * .85),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                  child: Text(r.name,
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(sheet).textTheme.titleMedium),
+                ),
+                grid([
+                  for (final (icon, label, colour, f) in top)
+                    item(
+                        CircleAvatar(radius: 26, backgroundColor: colour, child: Icon(icon, color: Colors.white)),
+                        label,
+                        f),
+                ]),
+                for (final (title, tools) in sections) ...[
+                  const Divider(height: 20),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 0, 8, 4),
+                    child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                  grid([
+                    for (final (icon, label, f) in tools)
+                      item(
+                          CircleAvatar(
+                              radius: 24,
+                              backgroundColor: scheme.surfaceContainerHighest,
+                              child: Icon(icon, color: scheme.onSurface)),
+                          label,
+                          f),
+                  ]),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1001,6 +1117,44 @@ class _RecentThumbState extends State<_RecentThumb> {
       ),
       clipBehavior: Clip.antiAlias,
       child: child,
+    );
+  }
+}
+
+/// Large primary button on the home screen (Scan / ID Card).
+class _BigAction extends StatelessWidget {
+  const _BigAction({required this.icon, required this.title, required this.subtitle, required this.onTap});
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      color: scheme.primaryContainer,
+      margin: EdgeInsets.zero,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 18, 12, 18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 40, color: scheme.onPrimaryContainer),
+              const SizedBox(height: 10),
+              Text(title, style: Theme.of(context).textTheme.titleLarge?.copyWith(color: scheme.onPrimaryContainer)),
+              const SizedBox(height: 2),
+              Text(subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: scheme.onPrimaryContainer.withValues(alpha: .8), fontSize: 13)),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

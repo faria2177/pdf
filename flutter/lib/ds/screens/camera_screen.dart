@@ -17,6 +17,8 @@ import '../services/online_auto_crop_service.dart';
 import '../services/salient_document_detector.dart';
 import '../services/scan_settings_store.dart';
 import '../theme.dart';
+import '../../scan/image_filters.dart' as app_filters;
+import '../services/scan_effect_choice.dart';
 import 'batch_crop_screen.dart';
 import 'manual_camera_screen.dart';
 import 'id_card_templates.dart';
@@ -269,7 +271,13 @@ class _CameraScreenState extends State<CameraScreen> {
       final processed = <String>[];
       // ID Card sides get the chosen scan effect too (Enhance by default),
       // so cards come out bright like other scans instead of grey.
-      final useEffect = applySelectedEffect &&
+      // Effects the review screen has are handed over, not baked in (they
+      // were applied twice before). Only camera-only effects are applied here.
+      final handOver = ScanEffectChoice.reviewable(_selectedFilter);
+      if (applySelectedEffect) {
+        ScanEffectChoice.last = handOver ?? app_filters.ScanFilter.original;
+      }
+      final useEffect = applySelectedEffect && handOver == null &&
           _selectedFilter != ScanFilter.original;
       final folder = useEffect ? await getTemporaryDirectory() : null;
       for (var i = 0; i < paths.length; i++) {
@@ -378,10 +386,28 @@ class _CameraScreenState extends State<CameraScreen> {
     // If visible green corners could not be mapped to the JPEG, never seed
     // this review with a second, unrelated still-detector rectangle.
     final manualOnlyCameraPages = <int>{};
+    // "Review borders after batch scanning" (More settings): every page of
+    // the batch opens in Adjust Corners at the end, with its camera corners.
+    final reviewAll = _batchMode && !widget.cardMode &&
+        _settings.adjustAfterEachScan;
     for (final result in results) {
       final nativeCrop = result.croppedImagePath;
       final raw = result.rawImagePath;
       if (raw.isEmpty && (nativeCrop == null || nativeCrop.isEmpty)) continue;
+      if (reviewAll && raw.isNotEmpty) {
+        outputs.add(raw);
+        rawPathsForOutputs.add(raw);
+        final hint = DocumentEdges.captureQuadHint(result);
+        final reviewIndex = unresolvedSourcePaths.length;
+        if (hint != null) {
+          capturedCornerHints[reviewIndex] = hint.corners;
+        } else {
+          manualOnlyCameraPages.add(reviewIndex);
+        }
+        unresolvedSourcePaths.add(raw);
+        unresolvedOutputIndexes.add(outputs.length - 1);
+        continue;
+      }
       // Camera shutter contract: the visible green four-corner outline is the
       // crop target. A second still detector may *verify* the same paper, but
       // it must never silently replace those corners with a different quad.

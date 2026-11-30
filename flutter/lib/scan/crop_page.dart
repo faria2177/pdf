@@ -1,10 +1,16 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
 
+import '../ds/services/document_edges.dart';
 import 'scan_image.dart';
 
-/// Rectangle crop with corner and edge handles, plus quick aspect presets.
+/// Crop & rotate with four free corners (CamScanner style): every corner and
+/// every side can be dragged anywhere on the photo, a magnifier shows the
+/// spot under the finger, and the page is straightened on Done. A crossed or
+/// folded outline turns red and can't be applied.
 class CropPage extends StatefulWidget {
   const CropPage({required this.page, super.key});
   final ScanImage page;
@@ -14,11 +20,17 @@ class CropPage extends StatefulWidget {
 }
 
 class _CropPageState extends State<CropPage> {
+  static const _teal = Color(0xFF19C37D);
+
   ui.Image? _img;
-  late Rect _crop = widget.page.crop;
   late int _turns = widget.page.turns;
-  int? _handle; // 0..7 corners/edges, 8 = move
+  late List<Offset> _q = widget.page.quad != null ? [...widget.page.quad!] : _rectQuad(widget.page.crop);
+  List<Offset>? _auto; // detected outline, for snapping
+  int? _handle; // 0..3 corners, 4..7 sides (side i = corner i -> i+1), 8 = move all
   Size _view = Size.zero;
+  bool _detecting = false;
+
+  static List<Offset> _rectQuad(Rect r) => [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft];
 
   @override
   void initState() {
@@ -46,79 +58,116 @@ class _CropPageState extends State<CropPage> {
     super.dispose();
   }
 
-  List<Offset> _handles(Rect r) => [
-        r.topLeft,
-        r.topRight,
-        r.bottomRight,
-        r.bottomLeft,
-        r.topCenter,
-        r.centerRight,
-        r.bottomCenter,
-        r.centerLeft,
+  // ------------------------------------------------------------ geometry
+
+  /// Convex, not crossed, not collapsed.
+  static bool valid(List<Offset> q) {
+    double? sign;
+    var area = 0.0;
+    for (var i = 0; i < 4; i++) {
+      final a = q[i], b = q[(i + 1) % 4], c = q[(i + 2) % 4];
+      if ((a - b).distance < .02) return false;
+      area += a.dx * b.dy - b.dx * a.dy;
+      final cross = (b.dx - a.dx) * (c.dy - b.dy) - (b.dy - a.dy) * (c.dx - b.dx);
+      if (cross.abs() < 1e-6) return false;
+      if (sign != null && cross.sign != sign) return false;
+      sign = cross.sign;
+    }
+    return area.abs() / 2 > .01;
+  }
+
+  List<Offset> _handles(List<Offset> q) => [
+        ...q,
+        for (var i = 0; i < 4; i++) Offset.lerp(q[i], q[(i + 1) % 4], .5)!,
       ];
 
-  Rect _px(Rect r) => Rect.fromLTRB(r.left * _view.width, r.top * _view.height, r.right * _view.width, r.bottom * _view.height);
+  Offset _px(Offset n) => Offset(n.dx * _view.width, n.dy * _view.height);
+
+  static Offset _clamp(Offset p) => Offset(p.dx.clamp(0.0, 1.0), p.dy.clamp(0.0, 1.0));
 
   void _start(Offset p) {
-    final hs = _handles(_px(_crop));
+    final hs = _handles(_q);
+    var best = 34.0;
+    _handle = null;
     for (var i = 0; i < hs.length; i++) {
-      if ((hs[i] - p).distance < 28) {
+      final d = (_px(hs[i]) - p).distance;
+      if (d < best) {
+        best = d;
         _handle = i;
-        return;
       }
     }
-    _handle = _px(_crop).contains(p) ? 8 : null;
+    if (_handle == null && _contains(p)) _handle = 8;
+    if (_handle != null) {
+      HapticFeedback.selectionClick();
+      setState(() {});
+    }
+  }
+
+  bool _contains(Offset p) {
+    final path = Path()..addPolygon([for (final q in _q) _px(q)], true);
+    return path.contains(p);
   }
 
   void _update(DragUpdateDetails d) {
-    if (_handle == null) return;
-    final dx = d.delta.dx / _view.width, dy = d.delta.dy / _view.height;
-    var l = _crop.left, t = _crop.top, r = _crop.right, b = _crop.bottom;
-    const min = 0.05;
-    switch (_handle) {
-      case 0:
-        l += dx;
-        t += dy;
-      case 1:
-        r += dx;
-        t += dy;
-      case 2:
-        r += dx;
-        b += dy;
-      case 3:
-        l += dx;
-        b += dy;
-      case 4:
-        t += dy;
-      case 5:
-        r += dx;
-      case 6:
-        b += dy;
-      case 7:
-        l += dx;
-      case 8:
-        final w = r - l, h = b - t;
-        l = (l + dx).clamp(0.0, 1 - w);
-        t = (t + dy).clamp(0.0, 1 - h);
-        r = l + w;
-        b = t + h;
+    final h = _handle;
+    if (h == null) return;
+    final delta = Offset(d.delta.dx / _view.width, d.delta.dy / _view.height);
+    final q = [..._q];
+    if (h < 4) {
+      q[h] = _clamp(q[h] + delta);
+    } else if (h < 8) {
+      final a = h - 4, b = (a + 1) % 4;
+      q[a] = _clamp(q[a] + delta);
+      q[b] = _clamp(q[b] + delta);
+    } else {
+      // move the whole outline, keeping it on the photo
+      var dx = delta.dx, dy = delta.dy;
+      for (final p in q) {
+        dx = dx.clamp(-p.dx, 1 - p.dx);
+        dy = dy.clamp(-p.dy, 1 - p.dy);
+      }
+      for (var i = 0; i < 4; i++) {
+        q[i] = q[i] + Offset(dx, dy);
+      }
     }
-    l = l.clamp(0.0, 1.0);
-    t = t.clamp(0.0, 1.0);
-    r = r.clamp(0.0, 1.0);
-    b = b.clamp(0.0, 1.0);
-    if (r - l < min || b - t < min) return;
-    setState(() => _crop = Rect.fromLTRB(l, t, r, b));
+    setState(() => _q = q);
+  }
+
+  void _end() {
+    final h = _handle;
+    if (h != null && h < 4) {
+      // magnetic: snap onto the detected corner or the photo's edge
+      final auto = _auto;
+      var p = _q[h];
+      if (auto != null && (auto[h] - p).distance < .035) p = auto[h];
+      double edge(double v) => v < .012 ? 0 : (v > .988 ? 1 : v);
+      p = Offset(edge(p.dx), edge(p.dy));
+      if (p != _q[h]) {
+        _q[h] = p;
+        HapticFeedback.selectionClick();
+      }
+    }
+    setState(() => _handle = null);
+  }
+
+  // ------------------------------------------------------------ tools
+
+  void _rotate() {
+    setState(() {
+      _turns = (_turns + 1) % 4;
+      _q = rotateQuad(_q, cw: true);
+      if (_auto != null) _auto = rotateQuad(_auto!, cw: true);
+    });
+    _load();
   }
 
   void _aspect(double? ratio) {
     final img = _img;
     if (img == null) return;
     if (ratio == null) {
-      setState(() => _crop = const Rect.fromLTWH(0, 0, 1, 1));
+      setState(() => _q = _rectQuad(const Rect.fromLTWH(0, 0, 1, 1)));
       return;
     }
-    // ratio = width / height in pixels
     final iw = img.width.toDouble(), ih = img.height.toDouble();
     var w = iw, h = iw / ratio;
     if (h > ih) {
@@ -126,22 +175,73 @@ class _CropPageState extends State<CropPage> {
       w = ih * ratio;
     }
     final nw = w / iw * 0.94, nh = h / ih * 0.94;
-    setState(() => _crop = Rect.fromLTWH((1 - nw) / 2, (1 - nh) / 2, nw, nh));
+    setState(() => _q = _rectQuad(Rect.fromLTWH((1 - nw) / 2, (1 - nh) / 2, nw, nh)));
   }
 
-  void _rotate() {
-    // Rotate the crop rect along with the image (clockwise).
-    final c = _crop;
-    setState(() {
-      _turns = (_turns + 1) % 4;
-      _crop = Rect.fromLTRB(1 - c.bottom, c.left, 1 - c.top, c.right);
-    });
-    _load();
+  /// Finds the page's four corners on the photo.
+  Future<void> _autoDetect() async {
+    if (_detecting) return;
+    setState(() => _detecting = true);
+    try {
+      final r = await DocumentEdges.detectSafeStillOutline(widget.page.path);
+      final pts = r?.quad?.points;
+      if (!mounted) return;
+      if (pts == null || pts.length != 4) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('No page edge found — drag the corners yourself')));
+        return;
+      }
+      // detected on the upright photo; turn it like the view
+      var q = [...pts];
+      for (var i = 0; i < _turns % 4; i++) {
+        q = rotateQuad(q, cw: true);
+      }
+      HapticFeedback.selectionClick();
+      setState(() {
+        _q = q;
+        _auto = [...q];
+      });
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Auto detection unavailable — drag the corners')));
+      }
+    } finally {
+      if (mounted) setState(() => _detecting = false);
+    }
   }
+
+  void _done() {
+    if (!valid(_q)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('The outline is crossed or folded. Move the red corners so they form a page.')));
+      return;
+    }
+    final isRect = (_q[0].dy - _q[1].dy).abs() < 1e-4 &&
+        (_q[2].dy - _q[3].dy).abs() < 1e-4 &&
+        (_q[0].dx - _q[3].dx).abs() < 1e-4 &&
+        (_q[1].dx - _q[2].dx).abs() < 1e-4;
+    widget.page
+      ..turns = _turns
+      ..version += 1;
+    if (isRect) {
+      widget.page
+        ..crop = Rect.fromPoints(_q[0], _q[2])
+        ..quad = null;
+    } else {
+      widget.page
+        ..crop = const Rect.fromLTWH(0, 0, 1, 1)
+        ..quad = [..._q];
+    }
+    Navigator.pop(context, true);
+  }
+
+  // ------------------------------------------------------------ UI
 
   @override
   Widget build(BuildContext context) {
     final img = _img;
+    final ok = valid(_q);
     return Scaffold(
       backgroundColor: const Color(0xFF1C1C1E),
       appBar: AppBar(
@@ -150,19 +250,15 @@ class _CropPageState extends State<CropPage> {
         title: const Text('Crop & rotate'),
         actions: [
           TextButton(
-            onPressed: () {
-              widget.page
-                ..crop = _crop
-                ..turns = _turns
-                ..version += 1;
-              Navigator.pop(context, true);
-            },
-            child: const Text('Done', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            onPressed: _done,
+            child: Text('Done',
+                style: TextStyle(color: ok ? Colors.white : Colors.white38, fontWeight: FontWeight.bold)),
           ),
         ],
       ),
       body: Column(
         children: [
+          if (_detecting) const LinearProgressIndicator(color: _teal),
           Expanded(
             child: img == null
                 ? const Center(child: CircularProgressIndicator())
@@ -175,20 +271,49 @@ class _CropPageState extends State<CropPage> {
                       w = h * aspect;
                     }
                     _view = Size(w, h);
+                    final drag = _handle;
+                    final focus = drag == null ? null : (drag < 8 ? _handles(_q)[drag] : null);
                     return Center(
                       child: GestureDetector(
                         onPanStart: (d) => _start(d.localPosition),
                         onPanUpdate: _update,
-                        onPanEnd: (_) => _handle = null,
+                        onPanEnd: (_) => _end(),
+                        onPanCancel: _end,
                         child: SizedBox(
                           width: w,
                           height: h,
-                          child: CustomPaint(painter: _CropPainter(img, _crop, _handles(_px(_crop)))),
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Positioned.fill(
+                                child: CustomPaint(painter: _QuadPainter(img, _q, ok: ok, active: drag)),
+                              ),
+                              if (focus != null)
+                                Positioned(
+                                  left: focus.dx > .5 ? 6 : w - 122,
+                                  top: focus.dy > .5 ? 6 : h - 122,
+                                  child: IgnorePointer(
+                                    child: SizedBox(
+                                      width: 116,
+                                      height: 116,
+                                      child: CustomPaint(
+                                          painter: _Loupe(img, focus, _q, viewScale: w / img.width, ok: ok)),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     );
                   }),
           ),
+          if (!ok)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 6),
+              child: Text('Corners crossed — drag them back into a page shape',
+                  style: TextStyle(color: Color(0xFFFF6B6B), fontSize: 12)),
+            ),
           Container(
             color: const Color(0xFF2C2C2E),
             child: SafeArea(
@@ -198,6 +323,7 @@ class _CropPageState extends State<CropPage> {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 child: Row(
                   children: [
+                    _btn(Icons.auto_fix_high, 'Auto', _autoDetect),
                     _btn(Icons.rotate_right, 'Rotate', _rotate),
                     _btn(Icons.crop_free, 'Full', () => _aspect(null)),
                     _btn(Icons.crop_portrait, 'A4', () => _aspect(210 / 297)),
@@ -234,43 +360,113 @@ class _CropPageState extends State<CropPage> {
       );
 }
 
-class _CropPainter extends CustomPainter {
-  _CropPainter(this.img, this.crop, this.handles);
+class _QuadPainter extends CustomPainter {
+  _QuadPainter(this.img, this.q, {required this.ok, this.active});
   final ui.Image img;
-  final Rect crop;
-  final List<Offset> handles;
+  final List<Offset> q;
+  final bool ok;
+  final int? active;
 
   @override
   void paint(Canvas canvas, Size size) {
     final dst = Offset.zero & size;
     canvas.drawImageRect(img, Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), dst,
         Paint()..filterQuality = FilterQuality.medium);
-    final c = Rect.fromLTRB(crop.left * size.width, crop.top * size.height, crop.right * size.width, crop.bottom * size.height);
+    final pts = [for (final p in q) Offset(p.dx * size.width, p.dy * size.height)];
+    final poly = Path()..addPolygon(pts, true);
     final shade = Path()
       ..fillType = PathFillType.evenOdd
       ..addRect(dst)
-      ..addRect(c);
+      ..addPath(poly, Offset.zero);
     canvas.drawPath(shade, Paint()..color = Colors.black.withValues(alpha: 0.55));
-    final line = Paint()
-      ..color = const Color(0xFF19C37D)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2;
-    canvas.drawRect(c, line);
-    // rule of thirds
-    final thin = Paint()
-      ..color = Colors.white24
-      ..strokeWidth = 1;
-    for (var i = 1; i < 3; i++) {
-      canvas.drawLine(Offset(c.left + c.width * i / 3, c.top), Offset(c.left + c.width * i / 3, c.bottom), thin);
-      canvas.drawLine(Offset(c.left, c.top + c.height * i / 3), Offset(c.right, c.top + c.height * i / 3), thin);
+    final colour = ok ? _CropPageState._teal : const Color(0xFFFF5252);
+    canvas.drawPath(
+        poly,
+        Paint()
+          ..color = colour
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2
+          ..strokeJoin = StrokeJoin.round);
+    if (active != null) {
+      final thin = Paint()
+        ..color = Colors.white30
+        ..strokeWidth = 1;
+      for (var i = 1; i < 3; i++) {
+        canvas.drawLine(Offset.lerp(pts[0], pts[1], i / 3)!, Offset.lerp(pts[3], pts[2], i / 3)!, thin);
+        canvas.drawLine(Offset.lerp(pts[0], pts[3], i / 3)!, Offset.lerp(pts[1], pts[2], i / 3)!, thin);
+      }
     }
-    for (final (i, h) in handles.indexed) {
-      final r = i < 4 ? 9.0 : 7.0;
-      canvas.drawCircle(h, r, Paint()..color = Colors.white);
-      canvas.drawCircle(h, r - 2.5, Paint()..color = const Color(0xFF19C37D));
+    for (var i = 0; i < 8; i++) {
+      final c = i < 4 ? pts[i] : Offset.lerp(pts[i - 4], pts[(i - 3) % 4], .5)!;
+      final on = active == i;
+      if (i < 4) {
+        final r = on ? 12.0 : 9.0;
+        canvas.drawCircle(c, r, Paint()..color = on ? colour : Colors.white);
+        canvas.drawCircle(c, r, Paint()..color = colour..style = PaintingStyle.stroke..strokeWidth = 2.5);
+      } else {
+        // pill along the side
+        final a = pts[i - 4], b = pts[(i - 3) % 4];
+        final ang = math.atan2(b.dy - a.dy, b.dx - a.dx);
+        canvas.save();
+        canvas.translate(c.dx, c.dy);
+        canvas.rotate(ang);
+        final rr = RRect.fromRectAndRadius(Rect.fromCenter(center: Offset.zero, width: on ? 30 : 24, height: 8),
+            const Radius.circular(4));
+        canvas.drawRRect(rr, Paint()..color = on ? colour : Colors.white);
+        canvas.drawRRect(rr, Paint()..color = colour..style = PaintingStyle.stroke..strokeWidth = 2);
+        canvas.restore();
+      }
     }
   }
 
   @override
-  bool shouldRepaint(covariant _CropPainter old) => old.img != img || old.crop != crop;
+  bool shouldRepaint(covariant _QuadPainter old) => true;
+}
+
+/// Magnifier: the photo under the dragged handle at 2.6×, with the outline
+/// and a crosshair.
+class _Loupe extends CustomPainter {
+  _Loupe(this.image, this.point, this.q, {required this.viewScale, required this.ok});
+  final ui.Image image;
+  final Offset point;
+  final List<Offset> q;
+  final double viewScale;
+  final bool ok;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const zoom = 2.6;
+    final r = size.width / 2;
+    final iw = image.width.toDouble(), ih = image.height.toDouble();
+    final span = size.width / (zoom * viewScale);
+    final src = Rect.fromCenter(center: Offset(point.dx * iw, point.dy * ih), width: span, height: span);
+    canvas.save();
+    canvas.clipPath(Path()..addOval(Offset.zero & size));
+    canvas.drawColor(const Color(0xFF1C1C1E), BlendMode.src);
+    canvas.drawImageRect(image, src, Offset.zero & size, Paint()..filterQuality = FilterQuality.medium);
+    Offset map(Offset n) =>
+        Offset((n.dx * iw - src.left) / span * size.width, (n.dy * ih - src.top) / span * size.height);
+    canvas.drawPath(
+        Path()..addPolygon([for (final p in q) map(p)], true),
+        Paint()
+          ..color = ok ? _CropPageState._teal : const Color(0xFFFF5252)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2);
+    final cross = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 1.2;
+    canvas.drawLine(Offset(r - 10, r), Offset(r + 10, r), cross);
+    canvas.drawLine(Offset(r, r - 10), Offset(r, r + 10), cross);
+    canvas.restore();
+    canvas.drawCircle(
+        Offset(r, r),
+        r - 1.5,
+        Paint()
+          ..color = Colors.white
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3);
+  }
+
+  @override
+  bool shouldRepaint(covariant _Loupe old) => true;
 }

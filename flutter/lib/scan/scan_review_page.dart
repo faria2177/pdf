@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../ds/services/scan_effect_choice.dart';
 import '../pages/home_page.dart' show openPdfInViewer;
 import '../pages/tools/ocr_page.dart';
 import '../services/file_service.dart';
@@ -174,9 +175,8 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
     });
     final version = s.version;
     // Render the small base once, then filter it for each option.
-    final src = await decodeImageFile(s.path, maxSide: 260);
-    final t = await transformImage(src, s.turns, s.crop);
-    src.dispose();
+    final t = await renderScanImage(ScanImage(s.path, turns: s.turns, crop: s.crop, quad: s.quad, filter: ScanFilter.original),
+        maxSide: 260);
     final rgba = await imageToRgba(t);
     final w = t.width, h = t.height;
     t.dispose();
@@ -218,6 +218,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
     final s = _current;
     if (s == null) return;
     final c = s.crop;
+    if (s.quad != null) s.quad = rotateQuad(s.quad!, cw: dir > 0);
     if (dir > 0) {
       s.crop = Rect.fromLTRB(1 - c.bottom, c.left, 1 - c.top, c.right);
       s.turns = (s.turns + 1) % 4;
@@ -237,7 +238,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
 
   /// The page as it looks now (turned and cropped), without filter.
   Future<(Uint8List, int, int)> _pixels(ScanImage s) async {
-    final img = await renderScanImage(ScanImage(s.path, turns: s.turns, crop: s.crop, filter: ScanFilter.original), maxSide: 2600);
+    final img = await renderScanImage(ScanImage(s.path, turns: s.turns, crop: s.crop, quad: s.quad, filter: ScanFilter.original), maxSide: 2600);
     final rgba = await imageToRgba(img);
     final r = (rgba, img.width, img.height);
     img.dispose();
@@ -302,6 +303,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
     s.path = out;
     s.turns = 0;
     s.crop = const Rect.fromLTWH(0, 0, 1, 1);
+    s.quad = null;
     _edited(s);
     toast(context, 'Fingers removed');
   }
@@ -328,7 +330,8 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
       final more = await ScanService.captureOrPick(context);
       if (more.isEmpty || !mounted) return;
       final start = _pages.length;
-      setState(() => _pages.addAll(more.map((p) => ScanImage(p, filter: widget.initialFilter ?? _defaultFilter))));
+      final f = ScanEffectChoice.take() ?? widget.initialFilter ?? _defaultFilter;
+      setState(() => _pages.addAll(more.map((p) => ScanImage(p, filter: f))));
       _pageCtrl.jumpToPage(start);
     } catch (e) {
       if (mounted) toast(context, 'Scanner unavailable: $e');
@@ -340,12 +343,14 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
     if (s == null) return;
     try {
       final shot = await ScanService.captureOrPick(context, pageLimit: 1);
+      ScanEffectChoice.take(); // the page keeps its own filter
       if (shot.isEmpty || !mounted) return;
       ScanService.deleteQuietly([s.path]);
       s
         ..path = shot.first
         ..turns = 0
-        ..crop = const Rect.fromLTWH(0, 0, 1, 1);
+        ..crop = const Rect.fromLTWH(0, 0, 1, 1)
+        ..quad = null;
       _edited(s);
     } catch (e) {
       if (mounted) toast(context, 'Scanner unavailable: $e');

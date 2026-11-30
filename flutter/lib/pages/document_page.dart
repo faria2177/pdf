@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import '../ds/services/scan_effect_choice.dart';
 import '../editor/pdf_editor_page.dart';
 import '../scan/image_filters.dart';
 import '../scan/scan_image.dart';
@@ -176,13 +177,14 @@ class _DocumentPageState extends State<DocumentPage> {
   /// Scan more pages (camera or gallery) and add them at the end.
   Future<void> _addPages() async {
     final shots = await ScanService.scanDocuments(context);
+    final chosen = ScanEffectChoice.take() ?? ScanFilter.enhance;
     if (shots.isEmpty || !mounted) return;
     final doc = _doc!;
     final added = <PdfDocument>[];
     final ok = await withProgress(context, 'Adding ${shots.length} page${shots.length == 1 ? '' : 's'}…', () async {
       final width = doc.pages.isEmpty ? 595.0 : doc.pages.first.width;
       for (final shot in shots) {
-        final img = await renderScanImage(ScanImage(shot, filter: ScanFilter.enhance), maxSide: 2000);
+        final img = await renderScanImage(ScanImage(shot, filter: chosen), maxSide: 2000);
         final jpeg = await imageToJpeg(img, 88);
         final h = width * img.height / img.width;
         img.dispose();

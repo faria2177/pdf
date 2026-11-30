@@ -33,11 +33,10 @@ class ScanMoreSettingsScreen extends StatelessWidget {
                 'autoAdjustBorders',
               ),
               _toggle(
-                'Adjust After Each Scan',
-                'Adjust borders when batch scanning',
+                'Review Borders After Batch Scan',
+                'When a batch is done, every page opens in Adjust Corners before saving',
                 'adjustAfterEachScan',
               ),
-              _toggle('Start with Camera', null, 'startWithCamera'),
               _toggle(
                 'Use System Camera',
                 'You can only use single mode scanning if it is turned on',

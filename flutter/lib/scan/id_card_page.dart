@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import '../ds/services/scan_effect_choice.dart';
 import '../pages/home_page.dart' show openPdfInViewer;
 import '../services/file_service.dart';
 import '../services/mrz.dart';
@@ -124,6 +125,9 @@ class _IdCardPageState extends State<IdCardPage> {
     // back portrait, so turn it instead of cropping half of it away.
     final turns = [for (final s in shots) await _landscapeTurns(s)];
     if (!mounted) return;
+    // the camera's effect (✦), applied once here rather than twice
+    final chosen = ScanEffectChoice.take();
+    if (chosen != null) _filter = chosen;
     setState(() {
       if (front) {
         if (_front != null) ScanService.deleteQuietly([_front!.path]);
@@ -188,6 +192,7 @@ class _IdCardPageState extends State<IdCardPage> {
         if (ok == true) _refresh();
       case 'rotate':
         final c = s.crop;
+        if (s.quad != null) s.quad = rotateQuad(s.quad!, cw: true);
         s
           ..crop = Rect.fromLTRB(1 - c.bottom, c.left, 1 - c.top, c.right)
           ..turns = (s.turns + 1) % 4
@@ -687,7 +692,7 @@ class _IdCardPageState extends State<IdCardPage> {
       final images = <String>[];
       Future<void> addSide(ScanImage? side, {Rect? part}) async {
         if (side == null) return;
-        final img = await renderScanImage(ScanImage(side.path, turns: side.turns, crop: side.crop, filter: ScanFilter.gray), maxSide: 2400);
+        final img = await renderScanImage(ScanImage(side.path, turns: side.turns, crop: side.crop, quad: side.quad, filter: ScanFilter.gray), maxSide: 2400);
         ui.Image use = img;
         if (part != null) {
           // the machine-readable lines, enlarged
