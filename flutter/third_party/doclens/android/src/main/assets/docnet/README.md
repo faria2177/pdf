@@ -31,3 +31,24 @@ Retrained by `.github/workflows/train-docnet.yml` with `flutter/tool/docnet/`
 c.npz 7000 (seed 21), d.npz 7000 (22), s.npz 6000 (23, STACK_RATE=0.85),
 16 epochs, average of epochs 10–16. Held-out mean IoU, old → new:
 plain scenes 0.927 → 0.937, white page on white pages 0.835 → 0.939.
+
+## DocNet v2 (PDF Studio 1.12.3)
+
+Wider U-Net (24/48/96/144 channels, about 0.35 M parameters), a dilated
+context block at 10×10 so the network sees the whole page shape (a fold
+between two pages is an edge), bilinear upsampling, and a loss that counts
+pixels near the outline 4×. Still only Convolution / ConvolutionDepthWise /
+Interp / Concat / Split layers, so `libds_docnet.so` runs it unchanged.
+
+Data (all synthetic): 7000 + 7000 general scenes (15 % open two-page forms),
+6000 stack scenes, 5000 open-form scenes (`SPREAD_RATE`, second page running
+off the frame; only the fully visible page is the document). 16 epochs, SWA of
+epochs 10–16 (`.github/workflows/train-docnet.yml`, run 46342181778).
+
+| validation (600 each) | v1 mean IoU | v2 mean IoU |
+|---|---|---|
+| plain pages | 0.9435 | 0.9827 |
+| page on other white pages | 0.9406 | 0.9690 |
+| open two-page forms | 0.9317 | 0.9909 |
+
+sha256: docnet.param f4c1d613…244e50, docnet.bin 2a4d0cac…ab8ca3df3
