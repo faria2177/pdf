@@ -58,7 +58,7 @@ class BackupManifest {
         'items': [for (final e in items) e.toJson()],
       });
 
-  /// Null when the text isn't a PDF Studio backup manifest.
+  /// Null when the text isn't a CamStudio backup manifest.
   static BackupManifest? decode(String text) {
     try {
       final j = jsonDecode(text);
@@ -92,7 +92,7 @@ class BackupService {
     dir.createSync(recursive: true);
     final t = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
-    final out = p.join(dir.path, 'PDF Studio backup ${t.year}-${two(t.month)}-${two(t.day)}.zip');
+    final out = p.join(dir.path, 'CamStudio backup ${t.year}-${two(t.month)}-${two(t.day)}.zip');
 
     final entries = <BackupEntry>[];
     final enc = ZipFileEncoder();
@@ -123,12 +123,12 @@ class BackupService {
 
   /// Adds the backup's documents to Recent with their folders and tags.
   /// Documents already listed (same name and size) are skipped.
-  /// Throws for a ZIP that isn't a PDF Studio backup.
+  /// Throws for a ZIP that isn't a CamStudio backup.
   static Future<RestoreResult> restore(List<int> zipBytes, {void Function(int done, int total)? progress}) async {
     final archive = ZipDecoder().decodeBytes(zipBytes);
     final mf = archive.findFile('manifest.json');
     final manifest = mf == null ? null : BackupManifest.decode(utf8.decode(mf.readBytes() ?? const []));
-    if (manifest == null) throw Exception('This ZIP is not a PDF Studio backup.');
+    if (manifest == null) throw Exception('This ZIP is not a CamStudio backup.');
     final store = RecentStore.instance;
     for (final f in manifest.folders) {
       await store.createFolder(f);

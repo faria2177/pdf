@@ -144,7 +144,7 @@ class _LockScreenState extends State<LockScreen> {
           child: SingleChildScrollView(
             child: PinPad(
               title: 'Enter PIN',
-              subtitle: 'PDF Studio is locked',
+              subtitle: 'CamStudio is locked',
               onDone: (pin) async {
                 if (!lock.check(pin)) return false;
                 lock.unlock();

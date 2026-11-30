@@ -16,6 +16,8 @@ import '../widgets/dialogs.dart';
 import '../widgets/result_actions.dart';
 import '../widgets/tool_widgets.dart';
 import 'edit_items.dart';
+import 'edit_text_page.dart';
+import 'smart_erase_page.dart';
 import 'signature_creator_page.dart';
 import 'signature_store.dart';
 import 'stamps.dart';
@@ -650,6 +652,38 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
 
   // ------------------------------------------------------------------ UI pieces
 
+  /// Edit Text / Smart Erase open their own screens (they change page pixels,
+  /// not annotations).
+  Widget _launcher(String label, IconData icon, ColorScheme scheme, Widget Function() page) => InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () async {
+          if (_items.values.any((l) => l.isNotEmpty) && !_saved) {
+            if (!await confirm(context, 'Save or discard your annotations first? Unsaved annotations stay here but are not in $label.',
+                ok: 'Continue', title: label)) {
+              return;
+            }
+          }
+          if (!mounted) return;
+          await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page()));
+        },
+        child: Container(
+          width: 72,
+          margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+          decoration: BoxDecoration(
+            color: const Color(0x1A19BC7A),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: const Color(0xFF12A56A)),
+              const SizedBox(height: 2),
+              Text(label, style: const TextStyle(fontSize: 11), maxLines: 1),
+            ],
+          ),
+        ),
+      );
+
   List<EditTool> get _tools => _sign
       ? const [EditTool.signature, EditTool.initials, EditTool.stamp, EditTool.text, EditTool.date, EditTool.check, EditTool.cross, EditTool.select, EditTool.hand]
       : const [
@@ -935,6 +969,13 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
                               scrollDirection: Axis.horizontal,
                               padding: const EdgeInsets.symmetric(horizontal: 6),
                               children: [
+                                if (!_sign) ...[
+                                  _launcher('Edit Text', Icons.text_snippet_outlined, scheme,
+                                      () => EditTextPage(path: widget.path, name: widget.name)),
+                                  _launcher('Smart Erase', Icons.auto_fix_high_outlined, scheme,
+                                      () => SmartErasePage(path: widget.path, name: widget.name)),
+                                  const VerticalDivider(width: 10, indent: 12, endIndent: 12),
+                                ],
                                 for (final t in _tools)
                                   InkWell(
                                     borderRadius: BorderRadius.circular(10),

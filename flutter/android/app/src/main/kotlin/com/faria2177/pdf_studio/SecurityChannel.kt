@@ -20,7 +20,7 @@ class SecurityChannel(private val activity: Activity, messenger: BinaryMessenger
         MethodChannel(messenger, "pdf_studio/security").setMethodCallHandler { call, result ->
             when (call.method) {
                 "biometricAvailable" -> result.success(available())
-                "authenticate" -> authenticate(call.argument<String>("title") ?: "Unlock PDF Studio", result)
+                "authenticate" -> authenticate(call.argument<String>("title") ?: "Unlock CamStudio", result)
                 "setSecure" -> {
                     val on = call.argument<Boolean>("on") ?: false
                     if (on) {

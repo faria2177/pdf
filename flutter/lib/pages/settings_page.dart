@@ -96,7 +96,7 @@ class SettingsPage extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.settings_backup_restore),
               title: const Text('Restore from backup'),
-              subtitle: const Text('Pick a PDF Studio backup ZIP. Documents you already have are skipped.'),
+              subtitle: const Text('Pick a CamStudio backup ZIP. Documents you already have are skipped.'),
               onTap: () => _restore(context),
             ),
             _header(context, 'Storage'),
@@ -115,11 +115,11 @@ class SettingsPage extends StatelessWidget {
             _header(context, 'About'),
             ListTile(
               leading: Icon(Icons.picture_as_pdf, color: scheme.primary),
-              title: const Text('PDF Studio'),
+              title: const Text('CamStudio'),
               subtitle: const Text('Offline PDF tools · scanner by DocScanner (doclens) · rendering by PDFium'),
               onTap: () => showAboutDialog(
                 context: context,
-                applicationName: 'PDF Studio',
+                applicationName: 'CamStudio',
                 children: const [
                   Text('A private, offline PDF reader, scanner and toolkit. Nothing leaves your phone.'),
                 ],
@@ -258,7 +258,7 @@ class _SecuritySection extends StatelessWidget {
           SwitchListTile(
             secondary: const Icon(Icons.lock_outline),
             title: const Text('App lock'),
-            subtitle: Text(lock.enabled ? 'PIN needed to open PDF Studio' : 'Protect your documents with a PIN'),
+            subtitle: Text(lock.enabled ? 'PIN needed to open CamStudio' : 'Protect your documents with a PIN'),
             value: lock.enabled,
             onChanged: (on) async {
               if (on) {

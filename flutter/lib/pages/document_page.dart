@@ -5,7 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../ds/services/scan_effect_choice.dart';
+import '../editor/edit_text_page.dart';
 import '../editor/pdf_editor_page.dart';
+import '../editor/smart_erase_page.dart';
 import '../scan/image_filters.dart';
 import '../scan/scan_image.dart';
 import '../scan/scan_service.dart';
@@ -322,6 +324,8 @@ class _DocumentPageState extends State<DocumentPage> {
                 ('long', Icons.view_day_outlined, 'Long image (all pages in one JPG)'),
                 ('pptx', Icons.slideshow_outlined, 'PDF to PowerPoint'),
                 ('small', Icons.compress, 'Share small copy (email / upload)'),
+                ('edittext', Icons.text_snippet_outlined, 'Edit Text'),
+                ('erase', Icons.auto_fix_high_outlined, 'Smart Erase'),
                 ('sign', Icons.draw_outlined, 'Sign'),
                 ('stamp', Icons.approval_outlined, 'Stamp (Approved, Paid…)'),
                 ('fill', Icons.edit_note, 'Fill form'),
@@ -369,6 +373,10 @@ class _DocumentPageState extends State<DocumentPage> {
         await _push(ExportPage(path: _path, name: _name, kind: ExportKind.pptx));
       case 'small':
         await shareSmallCopy(context, _path, _name);
+      case 'edittext':
+        await _push(EditTextPage(path: _path, name: _name));
+      case 'erase':
+        await _push(SmartErasePage(path: _path, name: _name));
       case 'sign':
         await _push(PdfEditorPage(path: _path, name: _name, mode: EditorMode.sign));
       case 'stamp':

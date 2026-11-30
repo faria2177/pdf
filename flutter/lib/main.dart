@@ -45,7 +45,7 @@ class _PdfStudioAppState extends State<PdfStudioApp> {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: ThemeController.instance,
       builder: (context, mode, _) => MaterialApp(
-      title: 'PDF Studio',
+      title: 'CamStudio',
       navigatorKey: navigatorKey,
       debugShowCheckedModeBanner: false,
       themeMode: mode,

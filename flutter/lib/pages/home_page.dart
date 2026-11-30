@@ -11,7 +11,9 @@ import '../widgets/dialogs.dart';
 import '../widgets/organize_dialogs.dart';
 import '../widgets/share_small.dart';
 
+import '../editor/edit_text_page.dart';
 import '../editor/pdf_editor_page.dart';
+import '../editor/smart_erase_page.dart';
 import '../scan/id_card_page.dart';
 import '../scan/image_filters.dart';
 import '../scan/scan_review_page.dart';
@@ -373,6 +375,8 @@ class _HomePageState extends State<HomePage> {
         'Edit & sign',
         [
           _Tool(Icons.edit_document, 'Edit PDF', '', () => go((p, n) => PdfEditorPage(path: p, name: n))),
+          _Tool(Icons.text_snippet_outlined, 'Edit Text', '', () => go((p, n) => EditTextPage(path: p, name: n))),
+          _Tool(Icons.auto_fix_high_outlined, 'Smart Erase', '', () => go((p, n) => SmartErasePage(path: p, name: n))),
           _Tool(Icons.draw_outlined, 'Sign PDF', '',
               () => go((p, n) => PdfEditorPage(path: p, name: n, mode: EditorMode.sign))),
           _Tool(Icons.format_color_fill, 'Redact PDF', '', () => go((p, n) => RedactPage(path: p, name: n))),
@@ -481,7 +485,7 @@ class _HomePageState extends State<HomePage> {
           context: context,
           builder: (d) => AlertDialog(
             icon: const Icon(Icons.exit_to_app),
-            title: const Text('Exit PDF Studio?'),
+            title: const Text('Exit CamStudio?'),
             content: const Text('Your files stay in Recent.'),
             actions: [
               TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
@@ -539,7 +543,7 @@ class _HomePageState extends State<HomePage> {
               ],
             )
           : AppBar(
-              title: const Text('PDF Studio'),
+              title: const Text('CamStudio'),
               actions: [
                 IconButton(
                   tooltip: 'Search documents',
@@ -559,12 +563,17 @@ class _HomePageState extends State<HomePage> {
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             sliver: SliverToBoxAdapter(
-              child: Row(
-                children: [
-                  Expanded(child: _BigAction(icon: Icons.document_scanner, title: 'Scan', subtitle: 'Documents, multi-page', onTap: _scan)),
-                  const SizedBox(width: 12),
-                  Expanded(child: _BigAction(icon: Icons.badge_outlined, title: 'ID Card', subtitle: 'Front & back on one page', onTap: _idCard)),
-                ],
+              // Both buttons get exactly the same standard size, whatever their text.
+              child: SizedBox(
+                height: 132,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: _BigAction(icon: Icons.document_scanner, title: 'Scan', subtitle: 'Documents', onTap: _scan)),
+                    const SizedBox(width: 12),
+                    Expanded(child: _BigAction(icon: Icons.badge_outlined, title: 'ID Card', subtitle: 'Front & back', onTap: _idCard)),
+                  ],
+                ),
               ),
             ),
           ),
@@ -838,6 +847,8 @@ class _HomePageState extends State<HomePage> {
         (Icons.chrome_reader_mode_outlined, 'Read', () => openPdfInViewer(context, r.path, name: r.name)),
       ]),
       ('Edit', [
+        (Icons.text_snippet_outlined, 'Edit Text', () => open((p, n) => EditTextPage(path: p, name: n))),
+        (Icons.auto_fix_high_outlined, 'Smart Erase', () => open((p, n) => SmartErasePage(path: p, name: n))),
         (Icons.approval_outlined, 'Stamp', () => open((p, n) => PdfEditorPage(path: p, name: n, mode: EditorMode.stamp))),
         (Icons.edit_note, 'Fill form', () => open((p, n) => FillFormPage(path: p, name: n))),
         (Icons.format_list_numbered, 'Page numbers', () => open((p, n) => PageNumbersPage(path: p, name: n))),
@@ -1139,16 +1150,20 @@ class _BigAction extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 18, 12, 18),
+          padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(icon, size: 40, color: scheme.onPrimaryContainer),
-              const SizedBox(height: 10),
-              Text(title, style: Theme.of(context).textTheme.titleLarge?.copyWith(color: scheme.onPrimaryContainer)),
+              const SizedBox(height: 8),
+              Text(title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(color: scheme.onPrimaryContainer)),
               const SizedBox(height: 2),
               Text(subtitle,
-                  maxLines: 2,
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: scheme.onPrimaryContainer.withValues(alpha: .8), fontSize: 13)),
             ],

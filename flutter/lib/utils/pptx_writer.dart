@@ -37,9 +37,9 @@ ${[for (var i = 1; i <= n; i++) '<Override PartName="/ppt/slides/slide$i.xml" Co
 </Relationships>''');
   final esc = const HtmlEscape(HtmlEscapeMode.element).convert(title);
   add('docProps/core.xml', '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>$esc</dc:title><dc:creator>PDF Studio</dc:creator></cp:coreProperties>''');
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>$esc</dc:title><dc:creator>CamStudio</dc:creator></cp:coreProperties>''');
   add('docProps/app.xml', '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>PDF Studio</Application><Slides>$n</Slides></Properties>''');
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>CamStudio</Application><Slides>$n</Slides></Properties>''');
 
   add('ppt/presentation.xml', '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" saveSubsetFonts="1">

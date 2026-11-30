@@ -115,7 +115,7 @@ class AppLock extends ChangeNotifier with WidgetsBindingObserver {
   Future<bool> authenticate() async {
     if (!biometric || !biometricAvailable) return false;
     try {
-      return await _channel.invokeMethod<bool>('authenticate', {'title': 'Unlock PDF Studio'}) ?? false;
+      return await _channel.invokeMethod<bool>('authenticate', {'title': 'Unlock CamStudio'}) ?? false;
     } catch (_) {
       return false;
     }

@@ -2,7 +2,7 @@
     <!-- Only used to download OCR language files on request. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
-        android:label="PDF Studio"
+        android:label="CamStudio"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:largeHeap="true">
