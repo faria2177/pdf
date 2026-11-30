@@ -135,7 +135,7 @@ void _documentContrast(Uint8List p, int w, int h,
     final r = p[i], g = p[i + 1], b = p[i + 2];
     chroma[j] = math.max(r, math.max(g, b)) - math.min(r, math.min(g, b));
   }
-  final ch = _box(chroma, w, h, 2);
+  final ch = _box(chroma, w, h, 3);
   // black point from grey pixels only
   final hist = List<int>.filled(256, 0);
   var greys = 0;
@@ -159,23 +159,20 @@ void _documentContrast(Uint8List p, int w, int h,
     if (gamma != 1) t = math.pow(t, gamma).toDouble();
     lut[v] = t * 255;
   }
-  final keep = 255 / hi * colourDark;
   for (var i = 0, j = 0; j < n; i += 4, j++) {
     final r = p[i], g = p[i + 1], b = p[i + 2];
     final l = (r * 77 + g * 150 + b * 29) >> 8;
-    final wc = ((ch[j] - 10) / 20).clamp(0.0, 1.0);
-    if (l >= hi && wc < .5) {
-      p[i] = 255;
-      p[i + 1] = 255;
-      p[i + 2] = 255;
-      continue;
-    }
+    // smooth, no hard cut between "paper" and "colour" (that made blotches)
+    final wc = ((ch[j] - 9) / 12).clamp(0.0, 1.0);
+    final pale = ((l - 120) / (hi - 120)).clamp(0.0, 1.0);
+    final keep = 255 / hi * (colourDark + (1 - colourDark) * pale);
     final target = lut[l] * (1 - wc) + math.min(255.0, l * keep) * wc;
     final k = target / math.max(1, l);
     var nr = r * k, ng = g * k, nb = b * k;
     if (wc > 0) {
       final nl = (nr * 77 + ng * 150 + nb * 29) / 256;
-      final a = 1 + satBoost * wc;
+      // pale tints get little extra saturation (noise would show as patches)
+      final a = 1 + satBoost * wc * (1 - .7 * pale);
       nr = nl + (nr - nl) * a;
       ng = nl + (ng - nl) * a;
       nb = nl + (nb - nl) * a;
@@ -239,28 +236,85 @@ void _whiteBalance(Uint8List p, int w, int h) {
   }
 }
 
-/// Divides out uneven lighting/shadows. The paper colour is estimated only from pixels
-/// that look like paper (brighter than their surroundings), so text leaves no halo.
+/// Divides out uneven lighting/shadows. The paper level is estimated only from pixels
+/// that look like plain paper — brighter than their surroundings and not coloured — so
+/// text leaves no halo and a coloured area (an ID card's green background, a title
+/// band) is not mistaken for paper and bleached. Where too little paper is nearby,
+/// a 4× wider estimate (or the page's own paper level) fills in.
 void _flattenLighting(Uint8List p, int w, int h) {
   final lum = _luminance(p, w, h);
   final r = math.max(8, math.max(w, h) ~/ 24);
   final mean = _blurLum(lum, w, h, r);
   final paper = Float32List(w * h);
   final mask = Float32List(w * h);
-  for (var j = 0; j < lum.length; j++) {
-    if (lum[j] > mean[j] * 0.92) {
+  final hist = List<int>.filled(256, 0);
+  var nMask = 0;
+  for (var i = 0, j = 0; j < lum.length; i += 4, j++) {
+    final ch = math.max(p[i], math.max(p[i + 1], p[i + 2])) - math.min(p[i], math.min(p[i + 1], p[i + 2]));
+    if (lum[j] > mean[j] * 0.92 && ch < 25) {
       paper[j] = lum[j].toDouble();
       mask[j] = 1;
+      hist[lum[j]]++;
+      nMask++;
     }
+  }
+  var global = 240.0;
+  if (nMask > 100) {
+    var acc = 0, v = 0;
+    while (v < 255 && (acc += hist[v]) < nMask * .6) {
+      v++;
+    }
+    global = v.toDouble();
   }
   final sum = _blur(paper, w, h, r);
   final cnt = _blur(mask, w, h, r);
+  final sum2 = _blur(paper, w, h, r * 4);
+  final cnt2 = _blur(mask, w, h, r * 4);
   for (var i = 0, j = 0; j < lum.length; i += 4, j++) {
-    final bg = cnt[j] < 0.05 ? mean[j] : sum[j] / cnt[j];
+    final wide = cnt2[j] < 0.05 ? global : sum2[j] / cnt2[j];
+    final local = cnt[j] < 1e-3 ? wide : sum[j] / cnt[j];
+    final a = (cnt[j] / 0.3).clamp(0.0, 1.0);
+    final bg = local * a + wide * (1 - a);
     final k = 240 / math.max(bg, 1.0);
     p[i] = _clamp(p[i] * k);
     p[i + 1] = _clamp(p[i + 1] * k);
     p[i + 2] = _clamp(p[i + 2] * k);
+  }
+}
+
+/// Removes a faint colour cast that varies over the page — a bluish shadow of the
+/// phone, a yellow lamp on one side — so it turns white instead of a pale blotch.
+/// Only weak casts are corrected (local paper chroma < 30); a page or card that is
+/// really coloured keeps its colour.
+void _removeColourCast(Uint8List p, int w, int h) {
+  final n = w * h;
+  final lum = _luminance(p, w, h);
+  final r = math.max(8, math.max(w, h) ~/ 24);
+  final mean = _blurLum(lum, w, h, r);
+  final mask = Float32List(n);
+  final cr = Float32List(n), cg = Float32List(n), cb = Float32List(n);
+  for (var i = 0, j = 0; j < n; i += 4, j++) {
+    final ch = math.max(p[i], math.max(p[i + 1], p[i + 2])) - math.min(p[i], math.min(p[i + 1], p[i + 2]));
+    if (lum[j] > mean[j] * 0.92 && ch < 25) {
+      mask[j] = 1;
+      cr[j] = p[i].toDouble();
+      cg[j] = p[i + 1].toDouble();
+      cb[j] = p[i + 2].toDouble();
+    }
+  }
+  final c = _blur(mask, w, h, r);
+  final sr = _blur(cr, w, h, r), sg = _blur(cg, w, h, r), sb = _blur(cb, w, h, r);
+  for (var i = 0, j = 0; j < n; i += 4, j++) {
+    final cov = c[j];
+    if (cov < 1e-3) continue;
+    final pr = sr[j] / cov, pg = sg[j] / cov, pb = sb[j] / cov;
+    final bgc = math.max(pr, math.max(pg, pb)) - math.min(pr, math.min(pg, pb));
+    final wgt = ((30 - bgc) / 15).clamp(0.0, 1.0) * (cov / 0.3).clamp(0.0, 1.0);
+    if (wgt <= 0) continue;
+    final pl = (pr + pg + pb) / 3;
+    p[i] = _clamp(p[i] * (1 + (pl / math.max(pr, 1) - 1) * wgt));
+    p[i + 1] = _clamp(p[i + 1] * (1 + (pl / math.max(pg, 1) - 1) * wgt));
+    p[i + 2] = _clamp(p[i + 2] * (1 + (pl / math.max(pb, 1) - 1) * wgt));
   }
 }
 
@@ -276,9 +330,11 @@ Uint8List applyScanFilter((Uint8List, int, int, int) args) {
       // CamScanner-style: neutral, evenly lit white paper; colours kept.
       _whiteBalance(p, w, h);
       _flattenLighting(p, w, h);
+      _removeColourCast(p, w, h);
       _documentContrast(p, w, h, hi: 236, maxLo: 130, gamma: 1.05);
     case ScanFilter.magic:
       _flattenLighting(p, w, h);
+      _removeColourCast(p, w, h);
       // paper (≈240) -> pure white, colours livelier than Auto Enhance
       _documentContrast(p, w, h, hi: 232, maxLo: 140, gamma: 1.1, colourDark: .9, satBoost: .9);
     case ScanFilter.noShadow:
