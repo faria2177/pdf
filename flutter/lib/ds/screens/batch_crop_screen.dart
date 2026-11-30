@@ -159,11 +159,11 @@ class _BatchCropScreenState extends State<BatchCropScreen> {
         frame.image.dispose();
         return;
       }
+      final hint = widget.capturedCornerHints[index];
       setState(() {
         _images[index] = frame.image;
         _bytes[index] = bytes;
         _ratios[index] = ratio;
-        final hint = widget.capturedCornerHints[index];
         if (hint != null && hint.length == 4 && CropQuad(hint).isValid) {
           // The camera already showed these green corners. Opening Adjust
           // Corners is the explicit review step; Done accepts its visible
