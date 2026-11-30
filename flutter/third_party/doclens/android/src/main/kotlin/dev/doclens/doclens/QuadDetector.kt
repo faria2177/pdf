@@ -688,6 +688,23 @@ object QuadDetector {
      * warp operates in). Throws [ScannerException.CaptureFailed] when the file
      * cannot be decoded.
      */
+    /** [quad] (normalized TL,TR,BR,BL) with an open second page cut away. */
+    fun splitSpreadInFile(path: String, quad: List<Double>): List<Double>? {
+        if (quad.size != 8) return null
+        val upright = ExifRotator.decodeUpright(path, maxDimension = 768) ?: return null
+        try {
+            val q = Quad(
+                PointF(quad[0].toFloat(), quad[1].toFloat()), PointF(quad[2].toFloat(), quad[3].toFloat()),
+                PointF(quad[4].toFloat(), quad[5].toFloat()), PointF(quad[6].toFloat(), quad[7].toFloat()),
+            )
+            val r = splitSpread(q, upright)
+            if (r == q) return null
+            return listOf(r.topLeft, r.topRight, r.bottomRight, r.bottomLeft).flatMap { listOf(it.x.toDouble(), it.y.toDouble()) }
+        } finally {
+            upright.recycle()
+        }
+    }
+
     fun detectInFile(
         path: String,
         polarity: DetectionPolarity = DetectionPolarity.BRIGHTER,
@@ -715,7 +732,7 @@ object QuadDetector {
     }
 
     /** Open two-page forms: keep the page fully in view (see [LiveQuadSpread]). */
-    private fun splitSpread(q: Quad, bitmap: Bitmap): Quad {
+    fun splitSpread(q: Quad, bitmap: Bitmap): Quad {
         return try {
             val scale = min(1.0, 512.0 / max(bitmap.width, bitmap.height))
             val dw = max(32, (bitmap.width * scale).toInt())

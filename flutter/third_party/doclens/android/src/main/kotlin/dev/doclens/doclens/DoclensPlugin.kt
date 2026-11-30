@@ -163,6 +163,15 @@ class DoclensPlugin :
                     mainHandler.post { result.success(out) }
                 }
             }
+            "splitSpread" -> {
+                val path = call.argument<String>("imagePath")
+                val quad = call.argument<List<Number>>("quad")?.map { it.toDouble() }
+                if (path == null || quad == null) { result.success(null); return }
+                stillImageExecutor.execute {
+                    val out = try { QuadDetector.splitSpreadInFile(path, quad) } catch (_: Throwable) { null }
+                    mainHandler.post { result.success(out) }
+                }
+            }
             "recognizeText" -> handleRecognizeText(call, result)
             "removeSubjectBackground" -> handleRemoveSubjectBackground(call, result)
             "setFlashMode" -> { session?.setFlashMode(call.argument<String>("mode") ?: "auto"); result.success(null) }

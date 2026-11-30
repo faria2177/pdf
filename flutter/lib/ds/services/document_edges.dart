@@ -570,6 +570,12 @@ class DocumentEdges {
           preferIdCardBounds: preferIdCardBounds,
           galleryDetectors: galleryDetectors);
       _time('detect', sw);
+      // Open two-page form / book with the second page running off the
+      // photo: keep the page that is fully in view (cut at the fold).
+      if (found != null && !preferIdCardBounds) {
+        found = await _splitSpread(work, found);
+        _time('spread', sw);
+      }
       // The outline can be a clear sleeve / holder (or a strip of table)
       // around the card; look for the card's own edge inside it.
       if (found != null && (preferIdCardBounds || _looksLikeCardOutline(found))) {
@@ -586,6 +592,33 @@ class DocumentEdges {
           await File(preview.path).delete();
         } catch (_) {}
       }
+    }
+  }
+
+  static Future<ImageDetection> _splitSpread(String imagePath, ImageDetection d) async {
+    final q = d.quad;
+    if (q == null) return d;
+    try {
+      final out = await _doclens.invokeListMethod<num>('splitSpread', {
+        'imagePath': imagePath,
+        'quad': [
+          for (final p in [q.topLeft, q.topRight, q.bottomRight, q.bottomLeft]) ...[p.dx, p.dy],
+        ],
+      });
+      if (out == null || out.length != 8) return d;
+      final v = [for (final n in out) n.toDouble()];
+      _log(imagePath, 'open second page cut away at the fold');
+      return ImageDetection(
+        quad: Quad(
+          topLeft: Offset(v[0], v[1]),
+          topRight: Offset(v[2], v[3]),
+          bottomRight: Offset(v[4], v[5]),
+          bottomLeft: Offset(v[6], v[7]),
+        ),
+        imageSize: d.imageSize,
+      );
+    } catch (_) {
+      return d;
     }
   }
 
