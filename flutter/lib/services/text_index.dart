@@ -8,6 +8,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'auto_title.dart';
+import 'file_service.dart';
 import 'ocr_service.dart';
 import 'recent_store.dart';
 
@@ -21,6 +23,10 @@ class TextIndex extends ChangeNotifier {
   static final instance = TextIndex._();
 
   static const _autoKey = 'auto_ocr_scans_v1';
+  static const _titleKey = 'auto_title_scans_v1';
+
+  /// "Name scans from their text" (Settings).
+  final autoTitle = ValueNotifier<bool>(true);
 
   /// "Make scans searchable automatically" (Settings).
   final autoOcr = ValueNotifier<bool>(true);
@@ -34,6 +40,13 @@ class TextIndex extends ChangeNotifier {
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     autoOcr.value = prefs.getBool(_autoKey) ?? true;
+    autoTitle.value = prefs.getBool(_titleKey) ?? true;
+  }
+
+  Future<void> setAutoTitle(bool v) async {
+    autoTitle.value = v;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_titleKey, v);
   }
 
   Future<void> setAutoOcr(bool v) async {
@@ -165,8 +178,16 @@ class TextIndex extends ChangeNotifier {
         } catch (_) {}
       }
       await _store(path, [for (final t in texts) t.text]);
-      final item = RecentStore.instance.items.where((e) => e.path == path).firstOrNull;
-      if (item != null) await RecentStore.instance.add(item.path, item.name);
+      final item = RecentStore.instance.byPath(path);
+      if (item != null) {
+        var name = item.name;
+        // "Scan 2026-11-29 12.15.pdf" -> "Application Form.pdf"
+        if (autoTitle.value && isAutoScanName(name) && texts.isNotEmpty) {
+          final title = titleFromText(texts.first.text);
+          if (title != null) name = '${FileService.safeName(title)}.pdf';
+        }
+        await RecentStore.instance.add(item.path, name);
+      }
       notifyListeners();
       return true;
     } finally {

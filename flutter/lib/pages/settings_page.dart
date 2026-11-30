@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../services/backup_service.dart';
+import '../services/file_service.dart';
 import '../services/recent_store.dart';
 import '../services/text_index.dart';
 import '../services/theme_controller.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/tool_widgets.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -67,6 +70,31 @@ class SettingsPage extends StatelessWidget {
                 onChanged: TextIndex.instance.setAutoOcr,
               ),
             ),
+            ValueListenableBuilder<bool>(
+              valueListenable: TextIndex.instance.autoTitle,
+              builder: (context, on, _) => SwitchListTile(
+                secondary: const Icon(Icons.title),
+                title: const Text('Name scans from their text'),
+                subtitle: const Text('After the text is read, "Scan 2026-…" gets the document\'s heading as its name '
+                    '(for example "Application Form").'),
+                value: on,
+                onChanged: TextIndex.instance.setAutoTitle,
+              ),
+            ),
+            _header(context, 'Backup'),
+            ListTile(
+              leading: const Icon(Icons.cloud_upload_outlined),
+              title: const Text('Back up documents'),
+              subtitle: const Text('All files in Recent with their folders and tags, as one ZIP. '
+                  'Choose Google Drive (or any app) to keep it.'),
+              onTap: () => _backup(context),
+            ),
+            ListTile(
+              leading: const Icon(Icons.settings_backup_restore),
+              title: const Text('Restore from backup'),
+              subtitle: const Text('Pick a PDF Studio backup ZIP. Documents you already have are skipped.'),
+              onTap: () => _restore(context),
+            ),
             _header(context, 'Storage'),
             ListTile(
               leading: const Icon(Icons.history),
@@ -97,6 +125,29 @@ class SettingsPage extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _backup(BuildContext context) async {
+    if (RecentStore.instance.items.isEmpty) {
+      toast(context, 'Nothing to back up yet');
+      return;
+    }
+    final path = await runWithProgress(context, 'Creating backup', (update) async {
+      return BackupService.createBackup(progress: (d, t) => update('File $d of $t', d / t));
+    });
+    if (path == null || !context.mounted) return;
+    await FileService.shareFiles([(path, path.split('/').last)]);
+  }
+
+  Future<void> _restore(BuildContext context) async {
+    final bytes = await BackupService.pickBackup();
+    if (bytes == null || !context.mounted) return;
+    final r = await runWithProgress(context, 'Restoring', (update) async {
+      return BackupService.restore(bytes, progress: (d, t) => update('File $d of $t', d / t));
+    });
+    if (r == null || !context.mounted) return;
+    toast(context, '${r.added} document${r.added == 1 ? '' : 's'} restored'
+        '${r.skipped > 0 ? ' · ${r.skipped} already here' : ''}');
   }
 
   Widget _header(BuildContext context, String text) => Padding(

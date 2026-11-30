@@ -12,6 +12,7 @@ import '../services/file_service.dart';
 import '../services/pdf_open.dart';
 import '../services/recent_store.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/organize_dialogs.dart';
 import 'compress_page.dart';
 import 'organize_page.dart';
 import 'protect_page.dart';
@@ -44,6 +45,12 @@ class _DocumentPageState extends State<DocumentPage> {
   final Set<int> _selected = {}; // 0-based page indexes
   bool _selecting = false;
 
+  /// Arrange mode: drag pages into a new order; [_order] holds the original
+  /// page indexes in their new positions.
+  List<int>? _order;
+  bool get _arranging => _order != null;
+  final _scroll = ScrollController();
+
   @override
   void initState() {
     super.initState();
@@ -53,6 +60,7 @@ class _DocumentPageState extends State<DocumentPage> {
   @override
   void dispose() {
     _doc?.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -102,6 +110,7 @@ class _DocumentPageState extends State<DocumentPage> {
     await RecentStore.instance.add(_path, _name);
     _selected.clear();
     _selecting = false;
+    _order = null;
     await _open();
   }
 
@@ -186,6 +195,71 @@ class _DocumentPageState extends State<DocumentPage> {
     await _rewrite([...doc.pages, for (final d in added) d.pages.first], 'Saving…', extra: added);
   }
 
+  // ------------------------------------------------------------ arrange
+
+  void _startArrange() => setState(() {
+        _selecting = false;
+        _selected.clear();
+        _order = List.generate(_count, (i) => i);
+      });
+
+  bool get _orderChanged {
+    final o = _order;
+    if (o == null) return false;
+    for (var i = 0; i < o.length; i++) {
+      if (o[i] != i) return true;
+    }
+    return false;
+  }
+
+  Future<void> _finishArrange({required bool save}) async {
+    final o = _order;
+    if (o == null) return;
+    if (!save || !_orderChanged) {
+      setState(() => _order = null);
+      return;
+    }
+    final doc = _doc!;
+    await _rewrite([for (final i in o) doc.pages[i]], 'Saving page order…');
+  }
+
+  void _movePage(int from, int to) => setState(() {
+        final o = _order!;
+        final v = o.removeAt(from);
+        o.insert(to.clamp(0, o.length), v);
+      });
+
+  /// Scrolls the grid while a page is dragged near its top or bottom edge.
+  void _autoScroll(Offset global) {
+    if (!_scroll.hasClients) return;
+    final h = MediaQuery.of(context).size.height;
+    const zone = 110.0;
+    double delta = 0;
+    if (global.dy < zone + kToolbarHeight) delta = -18;
+    if (global.dy > h - zone - 80) delta = 18;
+    if (delta == 0) return;
+    final pos = _scroll.position;
+    _scroll.jumpTo((pos.pixels + delta).clamp(pos.minScrollExtent, pos.maxScrollExtent));
+  }
+
+  Future<void> _moveToFolder() async {
+    final item = RecentStore.instance.byPath(_path);
+    final c = await pickFolder(context, current: item?.folder);
+    if (c == null || !mounted) return;
+    if (item == null) await RecentStore.instance.add(_path, _name);
+    await RecentStore.instance.setFolder([_path], c.folder);
+    if (mounted) toast(context, c.folder == null ? 'Removed from folder' : 'Moved to ${c.folder}');
+  }
+
+  Future<void> _editTags() async {
+    final item = RecentStore.instance.byPath(_path);
+    final t = await editTags(context, item?.tags ?? const []);
+    if (t == null || !mounted) return;
+    if (item == null) await RecentStore.instance.add(_path, _name);
+    await RecentStore.instance.setTags(_path, t);
+    if (mounted) toast(context, t.isEmpty ? 'Tags removed' : 'Tags: ${t.join(', ')}');
+  }
+
   // ------------------------------------------------------------ file actions
 
   Future<void> _rename() async {
@@ -227,6 +301,9 @@ class _DocumentPageState extends State<DocumentPage> {
               for (final (id, icon, label) in const [
                 ('read', Icons.chrome_reader_mode_outlined, 'Open in reader'),
                 ('rename', Icons.drive_file_rename_outline, 'Rename'),
+                ('arrange', Icons.swap_vert, 'Arrange pages (drag)'),
+                ('folder', Icons.drive_file_move_outline, 'Move to folder'),
+                ('tags', Icons.sell_outlined, 'Tags'),
                 ('organize', Icons.dashboard_customize_outlined, 'Organize pages'),
                 ('split', Icons.call_split, 'Split PDF'),
                 ('compress', Icons.compress, 'Compress'),
@@ -249,6 +326,12 @@ class _DocumentPageState extends State<DocumentPage> {
         await _push(ViewerPage(path: _path, name: _name));
       case 'rename':
         await _rename();
+      case 'arrange':
+        _startArrange();
+      case 'folder':
+        await _moveToFolder();
+      case 'tags':
+        await _editTags();
       case 'organize':
         await _push(OrganizePage(sources: [PickedFile(_path, _name)], title: 'Organize pages', outputName: _name));
       case 'split':
@@ -289,9 +372,17 @@ class _DocumentPageState extends State<DocumentPage> {
     final scheme = Theme.of(context).colorScheme;
     final doc = _doc;
     return PopScope(
-      canPop: !_selecting,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _selecting) {
+      canPop: !_selecting && !_arranging,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        if (_arranging) {
+          if (!_orderChanged ||
+              await confirm(context, 'Discard the new page order?', ok: 'Discard', title: 'Arrange pages')) {
+            if (mounted) setState(() => _order = null);
+          }
+          return;
+        }
+        if (_selecting) {
           setState(() {
             _selecting = false;
             _selected.clear();
@@ -299,13 +390,14 @@ class _DocumentPageState extends State<DocumentPage> {
         }
       },
       child: Scaffold(
-        appBar: _selecting ? _selectionBar() : _normalBar(scheme),
-        bottomNavigationBar: doc == null ? null : (_selecting ? _selectionActions() : _actions()),
+        appBar: _arranging ? _arrangeBar() : (_selecting ? _selectionBar() : _normalBar(scheme)),
+        bottomNavigationBar: doc == null || _arranging ? null : (_selecting ? _selectionActions() : _actions()),
         body: _error != null
             ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Text("Couldn't open: $_error")))
             : doc == null
                 ? const Center(child: CircularProgressIndicator())
                 : GridView.builder(
+                    controller: _scroll,
                     padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
                     gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 2,
@@ -314,7 +406,7 @@ class _DocumentPageState extends State<DocumentPage> {
                       childAspectRatio: .66,
                     ),
                     itemCount: _count,
-                    itemBuilder: (context, i) => _tile(doc, i, scheme),
+                    itemBuilder: (context, i) => _arranging ? _arrangeTile(doc, i, scheme) : _tile(doc, i, scheme),
                   ),
       ),
     );
@@ -339,6 +431,11 @@ class _DocumentPageState extends State<DocumentPage> {
           ),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Arrange pages',
+            icon: const Icon(Icons.swap_vert),
+            onPressed: _count < 2 ? null : _startArrange,
+          ),
           IconButton(
             tooltip: 'Select pages',
             icon: const Icon(Icons.check_box_outlined),
@@ -375,6 +472,85 @@ class _DocumentPageState extends State<DocumentPage> {
           ),
         ],
       );
+
+  PreferredSizeWidget _arrangeBar() => AppBar(
+        leading: IconButton(
+          tooltip: 'Cancel',
+          icon: const Icon(Icons.close),
+          onPressed: () => _finishArrange(save: false),
+        ),
+        title: const Text('Drag pages to reorder'),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: FilledButton(
+              onPressed: () => _finishArrange(save: true),
+              child: const Text('Done'),
+            ),
+          ),
+        ],
+      );
+
+  Widget _thumb(PdfDocument doc, int page, ColorScheme scheme, {bool highlight = false}) {
+    final p = doc.pages[page];
+    return AspectRatio(
+      aspectRatio: p.width / p.height,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: highlight ? scheme.primary : scheme.outlineVariant, width: highlight ? 3 : 1),
+          boxShadow: const [BoxShadow(color: Color(0x22000000), blurRadius: 4, offset: Offset(0, 1))],
+        ),
+        child: PdfPageView(key: ValueKey('$_version-$page'), document: doc, pageNumber: page + 1, maximumDpi: 60),
+      ),
+    );
+  }
+
+  /// Tile in arrange mode: long-press (briefly) and drag onto another page's
+  /// place. Shows the new position and, when moved, the old page number.
+  Widget _arrangeTile(PdfDocument doc, int pos, ColorScheme scheme) {
+    final page = _order![pos];
+    return DragTarget<int>(
+      onWillAcceptWithDetails: (d) => d.data != pos,
+      onAcceptWithDetails: (d) => _movePage(d.data, pos),
+      builder: (context, candidates, _) {
+        final over = candidates.isNotEmpty;
+        final tile = Column(
+          children: [
+            Expanded(child: Center(child: _thumb(doc, page, scheme, highlight: over))),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.drag_indicator, size: 18, color: scheme.outline),
+                Text((pos + 1).toString().padLeft(2, '0'), style: Theme.of(context).textTheme.titleMedium),
+                if (page != pos)
+                  Text('  (was ${page + 1})', style: TextStyle(fontSize: 12, color: scheme.outline)),
+              ],
+            ),
+          ],
+        );
+        return LayoutBuilder(
+          builder: (context, box) => LongPressDraggable<int>(
+            data: pos,
+            delay: const Duration(milliseconds: 150),
+            onDragUpdate: (d) => _autoScroll(d.globalPosition),
+            feedback: SizedBox(
+              width: box.maxWidth * .9,
+              height: box.maxHeight * .8,
+              child: Material(
+                color: Colors.transparent,
+                elevation: 8,
+                child: Center(child: _thumb(doc, page, scheme, highlight: true)),
+              ),
+            ),
+            childWhenDragging: Opacity(opacity: .25, child: tile),
+            child: tile,
+          ),
+        );
+      },
+    );
+  }
 
   Widget _tile(PdfDocument doc, int i, ColorScheme scheme) {
     final page = doc.pages[i];

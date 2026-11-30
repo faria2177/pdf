@@ -7,6 +7,7 @@ import '../services/file_service.dart';
 import '../services/intent_service.dart';
 import '../services/recent_store.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/organize_dialogs.dart';
 
 import '../editor/pdf_editor_page.dart';
 import '../scan/id_card_page.dart';
@@ -60,6 +61,154 @@ class _HomePageState extends State<HomePage> {
   /// Paths of Recent entries picked in multi-select mode.
   final Set<String> _selected = {};
   bool get _selecting => _selected.isNotEmpty;
+
+  /// Recent filter: one folder or one tag (both null = all documents).
+  String? _folder;
+  String? _tag;
+
+  List<RecentFile> get _visible => [
+        for (final r in RecentStore.instance.items)
+          if ((_folder == null || r.folder == _folder) && (_tag == null || r.tags.contains(_tag))) r
+      ];
+
+  Future<void> _moveSelected() async {
+    final items = _selectedItems;
+    if (items.isEmpty) return;
+    final common = items.every((r) => r.folder == items.first.folder) ? items.first.folder : null;
+    final c = await pickFolder(context, current: common,
+        title: 'Move ${items.length} file${items.length == 1 ? '' : 's'} to');
+    if (c == null || !mounted) return;
+    await RecentStore.instance.setFolder(items.map((r) => r.path), c.folder);
+    if (!mounted) return;
+    setState(_selected.clear);
+    toast(context, c.folder == null ? 'Removed from folder' : 'Moved to ${c.folder}');
+  }
+
+  Future<void> _moveOne(RecentFile r) async {
+    final c = await pickFolder(context, current: r.folder);
+    if (c == null || !mounted) return;
+    await RecentStore.instance.setFolder([r.path], c.folder);
+    if (mounted) toast(context, c.folder == null ? 'Removed from folder' : 'Moved to ${c.folder}');
+  }
+
+  Future<void> _tagOne(RecentFile r) async {
+    final t = await editTags(context, r.tags);
+    if (t == null || !mounted) return;
+    await RecentStore.instance.setTags(r.path, t);
+  }
+
+  Future<void> _newFolder() async {
+    final name = (await askText(context, title: 'New folder', hint: 'Folder name', okLabel: 'Create'))?.trim();
+    if (name == null || name.isEmpty || !mounted) return;
+    await RecentStore.instance.createFolder(name);
+    if (!mounted) return;
+    setState(() {
+      _folder = name;
+      _tag = null;
+    });
+  }
+
+  void _folderActions(String folder) {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(folder, style: Theme.of(sheet).textTheme.titleMedium),
+            ),
+            ListTile(
+              leading: const Icon(Icons.drive_file_rename_outline),
+              title: const Text('Rename folder'),
+              onTap: () async {
+                Navigator.pop(sheet);
+                final v = (await askText(context, title: 'Rename folder', initial: folder, okLabel: 'Rename'))?.trim();
+                if (v == null || v.isEmpty || v == folder) return;
+                await RecentStore.instance.renameFolder(folder, v);
+                if (mounted && _folder == folder) setState(() => _folder = v);
+              },
+            ),
+            ListTile(
+              leading: Icon(Icons.folder_delete_outlined, color: Theme.of(sheet).colorScheme.error),
+              title: Text('Delete folder', style: TextStyle(color: Theme.of(sheet).colorScheme.error)),
+              subtitle: const Text('Documents inside are kept'),
+              onTap: () async {
+                Navigator.pop(sheet);
+                if (!await confirm(context, 'Delete the folder "$folder"? The documents in it stay in Recent.',
+                    ok: 'Delete', title: 'Delete folder?')) {
+                  return;
+                }
+                await RecentStore.instance.deleteFolder(folder);
+                if (mounted && _folder == folder) setState(() => _folder = null);
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _filterChips(ColorScheme scheme) {
+    final store = RecentStore.instance;
+    final all = store.items;
+    int inFolder(String f) => all.where((r) => r.folder == f).length;
+    int withTag(String t) => all.where((r) => r.tags.contains(t)).length;
+    return SizedBox(
+      height: 48,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        children: [
+          ChoiceChip(
+            label: Text('All ${all.length}'),
+            selected: _folder == null && _tag == null,
+            onSelected: (_) => setState(() => _folder = _tag = null),
+          ),
+          for (final f in store.folders)
+            Padding(
+              padding: const EdgeInsets.only(left: 6),
+              child: GestureDetector(
+                onLongPress: () => _folderActions(f),
+                child: ChoiceChip(
+                  avatar: const Icon(Icons.folder_outlined, size: 18),
+                  label: Text('$f ${inFolder(f)}'),
+                  selected: _folder == f,
+                  onSelected: (on) => setState(() {
+                    _folder = on ? f : null;
+                    _tag = null;
+                  }),
+                ),
+              ),
+            ),
+          for (final t in store.tags)
+            Padding(
+              padding: const EdgeInsets.only(left: 6),
+              child: ChoiceChip(
+                avatar: const Icon(Icons.sell_outlined, size: 16),
+                label: Text('$t ${withTag(t)}'),
+                selected: _tag == t,
+                onSelected: (on) => setState(() {
+                  _tag = on ? t : null;
+                  _folder = null;
+                }),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: ActionChip(
+              avatar: Icon(Icons.create_new_folder_outlined, size: 18, color: scheme.primary),
+              label: const Text('Folder'),
+              onPressed: _newFolder,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   void _toggle(RecentFile r) => setState(() {
         if (!_selected.remove(r.path)) _selected.add(r.path);
@@ -313,7 +462,10 @@ class _HomePageState extends State<HomePage> {
 
   Widget _buildHome(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final recent = RecentStore.instance.items;
+    final store = RecentStore.instance;
+    if (_folder != null && !store.folders.contains(_folder)) _folder = null;
+    if (_tag != null && !store.tags.contains(_tag)) _tag = null;
+    final recent = _visible;
     final tools = <_Tool>[
       _Tool(Icons.document_scanner, 'Scan', 'Filters, crop, multi-page', _scan),
       _Tool(Icons.badge_outlined, 'ID Card', 'Front & back on one page', _idCard),
@@ -324,7 +476,7 @@ class _HomePageState extends State<HomePage> {
     ];
 
     // Drop selections whose files have gone.
-    _selected.removeWhere((path) => !recent.any((r) => r.path == path));
+    _selected.removeWhere((path) => !store.items.any((r) => r.path == path));
     return Scaffold(
       appBar: _selecting
           ? AppBar(
@@ -346,6 +498,7 @@ class _HomePageState extends State<HomePage> {
                     }
                   }),
                 ),
+                IconButton(tooltip: 'Move to folder', icon: const Icon(Icons.drive_file_move_outline), onPressed: _moveSelected),
                 IconButton(tooltip: 'Share', icon: const Icon(Icons.share_outlined), onPressed: _shareSelected),
                 IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline), onPressed: _deleteSelected),
               ],
@@ -431,7 +584,7 @@ class _HomePageState extends State<HomePage> {
                       icon: const Icon(Icons.checklist, size: 18),
                       label: const Text('Select'),
                     ),
-                  if (recent.isNotEmpty && !_selecting)
+                  if (store.items.isNotEmpty && !_selecting && _folder == null && _tag == null)
                     TextButton(
                       onPressed: () async {
                         if (await confirm(context, 'Remove all recent files from this app?', ok: 'Clear')) {
@@ -444,11 +597,22 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
           ),
+          if (store.items.isNotEmpty) SliverToBoxAdapter(child: _filterChips(scheme)),
           if (recent.isEmpty)
-            const SliverPadding(
-              padding: EdgeInsets.all(24),
+            SliverPadding(
+              padding: const EdgeInsets.all(24),
               sliver: SliverToBoxAdapter(
-                child: Center(child: Text('Files you open appear here.', style: TextStyle(color: Colors.grey))),
+                child: Center(
+                  child: Text(
+                    store.items.isEmpty
+                        ? 'Files you open appear here.'
+                        : _folder != null
+                            ? 'This folder is empty. Long-press a document → Move to folder.'
+                            : 'No documents with this tag.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.grey),
+                  ),
+                ),
               ),
             )
           else
@@ -485,10 +649,12 @@ class _HomePageState extends State<HomePage> {
                           builder: (context, snap) {
                             final n = snap.data;
                             final pages = n == null ? '' : ' · $n page${n == 1 ? '' : 's'}';
-                            return Text('PDF$pages · ${_size(r.path)}${_ago(r.openedAt)}');
+                            return Text('PDF$pages · ${_size(r.path)}${_ago(r.openedAt)}${_meta(r)}',
+                                maxLines: 1, overflow: TextOverflow.ellipsis);
                           },
                         )
-                      : Text('${r.ext.toUpperCase()} · ${_size(r.path)}${_ago(r.openedAt)}'),
+                      : Text('${r.ext.toUpperCase()} · ${_size(r.path)}${_ago(r.openedAt)}${_meta(r)}',
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
                   onTap: () => _selecting ? _toggle(r) : _openRecent(r),
                   onLongPress: () => _selecting ? _toggle(r) : _recentActions(r),
                   trailing: _selecting
@@ -507,6 +673,15 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  /// " · Office · #bill" (folder only when not already filtering by it).
+  String _meta(RecentFile r) {
+    final parts = [
+      if (r.folder != null && _folder == null) r.folder!,
+      for (final t in r.tags) '#$t',
+    ];
+    return parts.isEmpty ? '' : ' · ${parts.join(' ')}';
+  }
+
   static String _size(String path) {
     try {
       final b = File(path).lengthSync();
@@ -523,8 +698,9 @@ class _HomePageState extends State<HomePage> {
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (sheet) => SafeArea(
-        child: Column(
+        child: SingleChildScrollView(child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Padding(
@@ -546,6 +722,22 @@ class _HomePageState extends State<HomePage> {
               onTap: () {
                 Navigator.pop(sheet);
                 _rename(r);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.drive_file_move_outline),
+              title: Text(r.folder == null ? 'Move to folder' : 'Folder: ${r.folder}'),
+              onTap: () {
+                Navigator.pop(sheet);
+                _moveOne(r);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.sell_outlined),
+              title: Text(r.tags.isEmpty ? 'Add tags' : 'Tags: ${r.tags.join(', ')}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              onTap: () {
+                Navigator.pop(sheet);
+                _tagOne(r);
               },
             ),
             ListTile(
@@ -574,7 +766,7 @@ class _HomePageState extends State<HomePage> {
             ),
             const SizedBox(height: 8),
           ],
-        ),
+        )),
       ),
     );
   }
