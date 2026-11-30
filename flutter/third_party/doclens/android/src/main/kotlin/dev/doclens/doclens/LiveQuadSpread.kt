@@ -184,10 +184,12 @@ internal object LiveQuadSpread {
             // line, the step is the print, not an edge (a block of text whose
             // lines all start at the same x looks like an edge otherwise).
             var printed = false
-            for (o in -8..8) {
+            loop@ for (o in -8..8) {
                 if (abs(o) < 3) continue
-                val p = at(px + nx * o, py + ny * o)
-                if (p in 0 until paper - 40) { printed = true; break }
+                for (a in intArrayOf(-3, -1, 0, 1, 3)) {
+                    val p = at(px + nx * o + ux * a, py + ny * o + uy * a)
+                    if (p in 0 until paper - 40) { printed = true; break@loop }
+                }
             }
             if (printed) continue
             var best = 0; var found = false
