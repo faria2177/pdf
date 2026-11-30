@@ -140,4 +140,83 @@ class PdfBoxService {
     }
     return pages;
   }
+
+  /// Fields of a fillable (AcroForm) PDF; empty when it has none.
+  static Future<List<FormFieldInfo>> formFields({required String input, String? password}) async {
+    try {
+      final r = await _channel.invokeMethod<List>('formFields', {'input': input, 'password': password});
+      return [for (final m in r ?? const []) FormFieldInfo.fromMap(m as Map)];
+    } on PlatformException catch (e) {
+      throw Exception(_message(e));
+    }
+  }
+
+  /// Writes [values] (field name -> value; "true"/"false" for check boxes).
+  /// [flatten] turns the fields into normal page content.
+  static Future<FillResult> fillForm({
+    required String input,
+    required Map<String, String> values,
+    bool flatten = false,
+    String? password,
+  }) async {
+    final out = await _tempOut('filled');
+    Map? r;
+    try {
+      r = await _channel.invokeMethod<Map>('fillForm', {
+        'input': input,
+        'output': out,
+        'values': values,
+        'flatten': flatten,
+        'password': password,
+      });
+    } on PlatformException catch (e) {
+      throw Exception(_message(e));
+    }
+    final bytes = await _readAndDelete(out);
+    return FillResult(bytes, [for (final n in (r?['failed'] as List? ?? const [])) '$n']);
+  }
+}
+
+enum FormFieldType { text, check, radio, choice }
+
+class FormFieldInfo {
+  FormFieldInfo({
+    required this.name,
+    required this.label,
+    required this.type,
+    required this.value,
+    this.options = const [],
+    this.multiline = false,
+    this.readOnly = false,
+    this.page = 0,
+    this.maxLen = -1,
+  });
+
+  final String name;
+  final String label;
+  final FormFieldType type;
+  final String value;
+  final List<String> options;
+  final bool multiline;
+  final bool readOnly;
+  final int page; // 0-based
+  final int maxLen;
+
+  static FormFieldInfo fromMap(Map m) => FormFieldInfo(
+        name: '${m['name']}',
+        label: '${m['label'] ?? m['name']}',
+        type: FormFieldType.values.firstWhere((t) => t.name == m['type'], orElse: () => FormFieldType.text),
+        value: '${m['value'] ?? ''}',
+        options: [for (final o in (m['options'] as List? ?? const [])) '$o'],
+        multiline: m['multiline'] == true,
+        readOnly: m['readOnly'] == true,
+        page: (m['page'] as num?)?.toInt() ?? 0,
+        maxLen: (m['maxLen'] as num?)?.toInt() ?? -1,
+      );
+}
+
+class FillResult {
+  const FillResult(this.bytes, this.failed);
+  final Uint8List bytes;
+  final List<String> failed;
 }

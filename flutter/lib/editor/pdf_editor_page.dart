@@ -18,8 +18,9 @@ import '../widgets/tool_widgets.dart';
 import 'edit_items.dart';
 import 'signature_creator_page.dart';
 import 'signature_store.dart';
+import 'stamps.dart';
 
-enum EditorMode { edit, sign }
+enum EditorMode { edit, sign, stamp }
 
 enum EditTool {
   select('Select', Icons.near_me_outlined),
@@ -36,6 +37,7 @@ enum EditTool {
   signature('Signature', Icons.draw_outlined),
   initials('Initials', Icons.short_text),
   date('Date', Icons.today_outlined),
+  stamp('Stamp', Icons.approval_outlined),
   check('Check', Icons.check),
   cross('Cross', Icons.close);
 
@@ -76,7 +78,8 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
   @override
   String get name => widget.name;
 
-  bool get _sign => widget.mode == EditorMode.sign;
+  bool get _stampMode => widget.mode == EditorMode.stamp;
+  bool get _sign => widget.mode == EditorMode.sign || _stampMode;
 
   int _page = 0;
   Map<int, List<EditItem>> _items = {};
@@ -84,7 +87,7 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
   final _redo = <Map<int, List<EditItem>>>[];
   int _nextId = 1;
   int? _selected;
-  late EditTool _tool = _sign ? EditTool.signature : EditTool.select;
+  late EditTool _tool = _stampMode ? EditTool.stamp : (_sign ? EditTool.signature : EditTool.select);
 
   Color _color = _palette.first;
   Color _highlight = _highlightPalette.first;
@@ -280,6 +283,8 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
         ));
       case EditTool.image:
         await _placeImage(n);
+      case EditTool.stamp:
+        await _placeStamp(n);
       case EditTool.signature:
       case EditTool.initials:
         await _placeSignature(n, _tool == EditTool.initials ? SignatureKind.initials : SignatureKind.signature);
@@ -483,6 +488,17 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
     setState(() => _tool = EditTool.select);
   }
 
+  Future<void> _placeStamp(Offset at) async {
+    final spec = await pickStamp(context);
+    if (spec == null || !mounted) return;
+    final img = await _decode(await renderStamp(spec));
+    if (img == null) return;
+    final (image, data) = img;
+    _add(ImageItem(id: _nextId++, image: image, bytes: data, rect: _placeRect(at, 0.32, image.width / image.height)));
+    setState(() => _tool = EditTool.select);
+    if (mounted) toast(context, 'Drag to move · corner handle to resize');
+  }
+
   Future<void> _placeSignature(Offset at, SignatureKind kind) async {
     final file = await _pickSignature(kind);
     if (file == null) return;
@@ -568,7 +584,7 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
   Future<void> _save() async {
     final pages = _items.entries.where((e) => e.value.isNotEmpty).toList();
     if (pages.isEmpty) {
-      toast(context, _sign ? 'Place your signature first' : 'Nothing to save yet');
+      toast(context, _stampMode ? 'Place a stamp first' : _sign ? 'Place your signature first' : 'Nothing to save yet');
       return;
     }
     setState(() => _selected = null);
@@ -601,7 +617,7 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
     });
     if (bytes == null || !mounted) return;
     setState(() => _saved = true);
-    final outName = '${FileService.withoutExtension(widget.name)}_${_sign ? 'signed' : 'edited'}.pdf';
+    final outName = '${FileService.withoutExtension(widget.name)}_${_stampMode ? 'stamped' : _sign ? 'signed' : 'edited'}.pdf';
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -618,7 +634,7 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
                 title: Text(outName),
                 subtitle: Text('${pages.length} page(s) changed · ${formatBytes(bytes.length)}'),
               ),
-              if (_sign)
+              if (_sign && !_stampMode)
                 const Padding(
                   padding: EdgeInsets.only(bottom: 8),
                   child: Text('This is a visual (electronic) signature, not a certificate-based digital signature.',
@@ -635,7 +651,7 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
   // ------------------------------------------------------------------ UI pieces
 
   List<EditTool> get _tools => _sign
-      ? const [EditTool.signature, EditTool.initials, EditTool.text, EditTool.date, EditTool.check, EditTool.cross, EditTool.select, EditTool.hand]
+      ? const [EditTool.signature, EditTool.initials, EditTool.stamp, EditTool.text, EditTool.date, EditTool.check, EditTool.cross, EditTool.select, EditTool.hand]
       : const [
           EditTool.select,
           EditTool.text,
@@ -647,6 +663,7 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
           EditTool.arrow,
           EditTool.whiteout,
           EditTool.image,
+          EditTool.stamp,
           EditTool.signature,
           EditTool.date,
           EditTool.check,
@@ -664,6 +681,7 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
         EditTool.signature => 'Tap where you want to sign',
         EditTool.initials => 'Tap where your initials go',
         EditTool.date => "Tap to stamp today's date",
+        EditTool.stamp => 'Tap where the stamp goes',
         EditTool.check || EditTool.cross => 'Tap to place',
         _ => 'Drag to draw',
       };
@@ -849,7 +867,7 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(_sign ? 'Sign PDF' : 'Edit PDF'),
+          title: Text(_stampMode ? 'Stamp PDF' : _sign ? 'Sign PDF' : 'Edit PDF'),
           actions: [
             IconButton(tooltip: 'Undo', icon: const Icon(Icons.undo), onPressed: _undo.isEmpty ? null : _undoAction),
             IconButton(tooltip: 'Redo', icon: const Icon(Icons.redo), onPressed: _redo.isEmpty ? null : _redoAction),

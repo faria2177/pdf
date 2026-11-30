@@ -17,7 +17,9 @@ import 'compress_page.dart';
 import 'organize_page.dart';
 import 'protect_page.dart';
 import 'split_page.dart';
+import 'tools/fill_form_page.dart';
 import 'tools/ocr_page.dart';
+import 'tools/page_numbers_page.dart';
 import 'tools/pdf_to_excel_page.dart';
 import 'tools/pdf_to_images_page.dart';
 import 'tools/pdf_to_word_page.dart';
@@ -312,6 +314,10 @@ class _DocumentPageState extends State<DocumentPage> {
                 ('excel', Icons.table_chart_outlined, 'PDF to Excel'),
                 ('jpg', Icons.image_outlined, 'PDF to JPG'),
                 ('sign', Icons.draw_outlined, 'Sign'),
+                ('stamp', Icons.approval_outlined, 'Stamp (Approved, Paid…)'),
+                ('fill', Icons.edit_note, 'Fill form'),
+                ('numbers', Icons.format_list_numbered, 'Page numbers'),
+                ('watermark', Icons.branding_watermark_outlined, 'Watermark'),
                 ('delete', Icons.delete_outline, 'Delete document'),
               ])
                 ListTile(leading: Icon(icon), title: Text(label), onTap: () => Navigator.pop(sheet, id)),
@@ -348,6 +354,14 @@ class _DocumentPageState extends State<DocumentPage> {
         await _push(PdfToImagesPage(path: _path, name: _name));
       case 'sign':
         await _push(PdfEditorPage(path: _path, name: _name, mode: EditorMode.sign));
+      case 'stamp':
+        await _push(PdfEditorPage(path: _path, name: _name, mode: EditorMode.stamp));
+      case 'fill':
+        await _push(FillFormPage(path: _path, name: _name));
+      case 'numbers':
+        await _push(PageNumbersPage(path: _path, name: _name));
+      case 'watermark':
+        await _push(PageNumbersPage(path: _path, name: _name, watermarkFirst: true));
       case 'delete':
         if (await confirm(context, '"$_name" will be deleted from this app.', ok: 'Delete', title: 'Delete document?')) {
           final item = RecentStore.instance.items.where((e) => e.path == _path).firstOrNull;

@@ -18,6 +18,8 @@ import '../services/thumbnail_service.dart';
 import 'compress_page.dart';
 import 'image_viewer_page.dart';
 import 'tools/extract_text_page.dart';
+import 'tools/fill_form_page.dart';
+import 'tools/page_numbers_page.dart';
 import 'tools/ocr_page.dart';
 import 'tools/pdf_to_excel_page.dart';
 import 'tools/pdf_to_images_page.dart';
@@ -348,6 +350,11 @@ class _HomePageState extends State<HomePage> {
               () => go((p, n) => PdfEditorPage(path: p, name: n, mode: EditorMode.sign))),
           _Tool(Icons.format_color_fill, 'Redact PDF', '', () => go((p, n) => RedactPage(path: p, name: n))),
           _Tool(Icons.document_scanner_outlined, 'OCR PDF', '', () => go((p, n) => OcrPage(path: p, name: n))),
+          _Tool(Icons.edit_note, 'Fill form', '', () => go((p, n) => FillFormPage(path: p, name: n))),
+          _Tool(Icons.format_list_numbered, 'Page numbers', '', () => go((p, n) => PageNumbersPage(path: p, name: n))),
+          _Tool(Icons.branding_watermark_outlined, 'Watermark', '',
+              () => go((p, n) => PageNumbersPage(path: p, name: n, watermarkFirst: true))),
+          _Tool(Icons.approval_outlined, 'Stamp', '', () => go((p, n) => PdfEditorPage(path: p, name: n, mode: EditorMode.stamp))),
         ]
       ),
       (

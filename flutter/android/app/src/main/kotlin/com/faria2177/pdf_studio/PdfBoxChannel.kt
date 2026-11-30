@@ -45,6 +45,8 @@ class PdfBoxChannel(context: Context, messenger: BinaryMessenger) {
                         "compress" -> compress(call)
                         "stamp" -> stamp(call)
                         "layout" -> layout(call)
+                        "formFields" -> load(call.argument<String>("input")!!, call.argument("password")).use { FormFiller.fields(it) }
+                        "fillForm" -> fillForm(call)
                         else -> {
                             main.post { result.notImplemented() }
                             return@execute
@@ -163,6 +165,18 @@ class PdfBoxChannel(context: Context, messenger: BinaryMessenger) {
             val to = (call.argument<Int>("to") ?: doc.numberOfPages).coerceIn(from, doc.numberOfPages)
             val dir = File(appContext.cacheDir, "layout_${System.currentTimeMillis()}")
             return mapOf("pages" to LayoutExtractor(doc, dir).pages(from, to), "dir" to dir.absolutePath)
+        }
+    }
+
+    private fun fillForm(call: MethodCall): Map<String, Any> {
+        val input = call.argument<String>("input")!!
+        val output = call.argument<String>("output")!!
+        val values = call.argument<Map<String, String>>("values") ?: emptyMap()
+        val flatten = call.argument<Boolean>("flatten") ?: false
+        load(input, call.argument("password")).use { doc ->
+            val failed = FormFiller.fill(doc, values, flatten, FormFiller.systemUnicodeFont())
+            doc.save(File(output))
+            return mapOf("failed" to failed, "size" to File(output).length())
         }
     }
 
