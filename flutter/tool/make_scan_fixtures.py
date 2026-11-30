@@ -106,6 +106,22 @@ def scene_page(W, H):
     return np.clip(img, 0, 255).astype(np.uint8), quad, 297 / 210
 
 
+def scene_spread(W, H):
+    """Open two-page form: the right page runs off the frame, a soft fold
+    shadow between them. Only the left page is the document."""
+    img = background(W, H, base=(92, 78, 64))
+    left = [(W * .08, H * .16), (W * .62, H * .14), (W * .63, H * .86), (W * .05, H * .87)]
+    right = [left[1], (W * 1.18, H * .12), (W * 1.2, H * .85), left[2]]
+    img = paste(img, page_texture(1240, 1754) * .97, right)
+    img = paste(img, page_texture(1240, 1754), left)
+    fold = np.zeros((H, W), np.float32)
+    cv2.line(fold, (int(left[1][0]), int(left[1][1])), (int(left[2][0]), int(left[2][1])), 1.0, max(2, W // 400))
+    fold = cv2.GaussianBlur(fold, (0, 0), W / 600)
+    fold /= fold.max()
+    img *= (1 - .25 * fold)[..., None]
+    return np.clip(img, 0, 255).astype(np.uint8), left, 297 / 210
+
+
 def scene_guide(W, H):
     """Card held in the camera's guide frame, with a sheet of paper above it
     and a dark notebook below — things a full-frame detector grabs first."""
@@ -144,16 +160,19 @@ def main():
         ('card_landscape_exif6', (3000, 4000), 'flat', True),
         ('page_a4_exif6_12mp', (3000, 4000), 'page', True),
         ('guide_card_with_clutter_exif6', (3000, 4000), 'guide', True),
+        ('open_form_spread_exif6', (3000, 4000), 'spread', True),
     ]:
         if kind == 'guide':
             img, quad, aspect = scene_guide(W, H)
         elif kind == 'page':
             img, quad, aspect = scene_page(W, H)
+        elif kind == 'spread':
+            img, quad, aspect = scene_spread(W, H)
         else:
             img, quad, aspect = scene_card(W, H, kind == 'sideways', tilt=3.0)
         data = encode(img, exif6)
         flat = [v for (x, y) in quad for v in (x / W, y / H)]
-        scenes[name] = (data, flat, aspect, kind != 'page')
+        scenes[name] = (data, flat, aspect, kind not in ('page', 'spread'))
         if '--jpg' in sys.argv:
             d = sys.argv[sys.argv.index('--jpg') + 1]
             os.makedirs(d, exist_ok=True)
