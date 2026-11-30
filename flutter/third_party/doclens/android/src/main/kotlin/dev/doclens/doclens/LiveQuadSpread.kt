@@ -33,12 +33,16 @@ internal object LiveQuadSpread {
         val y = floatArrayOf(q.topLeft.y * h, q.topRight.y * h, q.bottomRight.y * h, q.bottomLeft.y * h)
         val d = max(2, (max(w, h) / 170f).roundToInt())
         val df = max(1, (max(w, h) / 512f).roundToInt())
+        val cx = x.average().toFloat(); val cy = y.average().toFloat()
         var result: FloatArray? = null
         var resultT = -1f
         for (i in 0..3) {
             // side i -> i+1 runs off the frame; the opposite side is (i+2 -> i+3)
             val j = (i + 1) % 4
-            if (!LiveQuadEvidence.onBorder(x[i], y[i], x[j], y[j], w, h)) continue
+            // A side on the frame edge, or one with no real edge under it
+            // (the box stopped where the other sheet's print begins).
+            val border = LiveQuadEvidence.onBorder(x[i], y[i], x[j], y[j], w, h)
+            if (!border && LiveQuadEvidence.lineScore(luma, w, h, x[i], y[i], x[j], y[j], cx, cy) >= 0.5) continue
             val oj = (i + 2) % 4 // neighbour of j on the far side
             val oi = (i + 3) % 4 // neighbour of i on the far side
             // An off-frame side with the opposite side off-frame too is not a spread.
@@ -47,6 +51,18 @@ internal object LiveQuadSpread {
                 x[oi] + (x[i] - x[oi]) * t1, y[oi] + (y[i] - y[oi]) * t1,
                 x[oj] + (x[j] - x[oj]) * t2, y[oj] + (y[j] - y[oj]) * t2,
             )
+            // beyond a weak side: 10 % of the page width further out
+            val ox = x[i] - x[oi]; val oy = y[i] - y[oi]
+            val ext = 0.1f
+            val ex = floatArrayOf(x[i] + ox * ext, y[i] + oy * ext, x[j] + ox * ext, y[j] + oy * ext)
+            fun ok(l: FloatArray): Boolean = if (border) {
+                inkBeyond(luma, w, h, l, x[i], y[i], x[j], y[j]) >= INK
+            } else {
+                // the other sheet's print lies beyond the weak side, on paper,
+                // and between the fold line and that side there is paper too
+                inkBeyond(luma, w, h, floatArrayOf(x[i], y[i], x[j], y[j]), ex[0], ex[1], ex[2], ex[3]) >= INK &&
+                    inkBeyond(luma, w, h, l, x[i], y[i], x[j], y[j]) >= 0.0
+            }
             fun score(l: FloatArray): Double = max(
                 foldScore(luma, w, h, l[0], l[1], l[2], l[3], d),
                 faintScore(luma, w, h, l[0], l[1], l[2], l[3], df) * (ACCEPT / FAINT_ACCEPT),
@@ -65,11 +81,8 @@ internal object LiveQuadSpread {
                     if (s > bestS) { bestS = s; bestT2 = t1 + dt }
                     dt += 0.01f
                 }
-                if (bestS >= ACCEPT) {
-                    val l = line(t1, bestT2)
-                    if (inkBeyond(luma, w, h, l, x[i], y[i], x[j], y[j]) >= INK) {
-                        hits.add(floatArrayOf(t1, bestT2, bestS.toFloat()))
-                    }
+                if (bestS >= ACCEPT && ok(line(t1, bestT2))) {
+                    hits.add(floatArrayOf(t1, bestT2, bestS.toFloat()))
                 }
                 t1 += 0.01f
             }
@@ -129,7 +142,7 @@ internal object LiveQuadSpread {
         val sorted = v.sorted()
         val paper = sorted[(sorted.size * 0.8).toInt().coerceAtMost(sorted.size - 1)]
         // beyond the line must be mostly paper (another sheet), not desk
-        if (sorted[sorted.size / 2] < paper - 40) return 0.0
+        if (sorted[sorted.size / 2] < paper - 40) return -1.0
         return v.count { it < paper - 45 }.toDouble() / v.size
     }
 
