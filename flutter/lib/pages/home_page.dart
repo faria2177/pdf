@@ -8,6 +8,7 @@ import '../services/intent_service.dart';
 import '../services/recent_store.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/organize_dialogs.dart';
+import '../widgets/share_small.dart';
 
 import '../editor/pdf_editor_page.dart';
 import '../scan/id_card_page.dart';
@@ -18,6 +19,7 @@ import '../services/thumbnail_service.dart';
 import 'compress_page.dart';
 import 'image_viewer_page.dart';
 import 'tools/extract_text_page.dart';
+import 'tools/export_page.dart';
 import 'tools/fill_form_page.dart';
 import 'tools/unlock_page.dart';
 import 'tools/page_numbers_page.dart';
@@ -360,6 +362,9 @@ class _HomePageState extends State<HomePage> {
           _Tool(Icons.description_outlined, 'PDF to Word', '', () => go((p, n) => PdfToWordPage(path: p, name: n))),
           _Tool(Icons.table_chart_outlined, 'PDF to Excel', '', () => go((p, n) => PdfToExcelPage(path: p, name: n))),
           _Tool(Icons.photo_library_outlined, 'PDF to JPG', '', () => go((p, n) => PdfToImagesPage(path: p, name: n))),
+          _Tool(Icons.view_day_outlined, 'Long image', '',
+              () => go((p, n) => ExportPage(path: p, name: n, kind: ExportKind.longImage))),
+          _Tool(Icons.slideshow_outlined, 'PDF to PPT', '', () => go((p, n) => ExportPage(path: p, name: n, kind: ExportKind.pptx))),
           _Tool(Icons.text_snippet_outlined, 'Extract text', '', () => go((p, n) => ExtractTextPage(path: p, name: n))),
         ]
       ),
@@ -785,6 +790,16 @@ class _HomePageState extends State<HomePage> {
                 _shareRecent(r);
               },
             ),
+            if (r.isPdf)
+              ListTile(
+                leading: const Icon(Icons.compress),
+                title: const Text('Share small copy'),
+                subtitle: const Text('For email and upload size limits'),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  shareSmallCopy(context, r.path, r.name);
+                },
+              ),
             ListTile(
               leading: Icon(Icons.delete_outline, color: Theme.of(sheet).colorScheme.error),
               title: Text('Delete', style: TextStyle(color: Theme.of(sheet).colorScheme.error)),
@@ -938,6 +953,7 @@ class _RecentThumbState extends State<_RecentThumb> {
     final (icon, color) = switch (widget.item.ext) {
       'docx' || 'doc' => (Icons.description, const Color(0xFF2B579A)),
       'xlsx' || 'xls' => (Icons.table_chart, const Color(0xFF217346)),
+      'pptx' || 'ppt' => (Icons.slideshow, const Color(0xFFD24726)),
       'txt' => (Icons.notes, const Color(0xFF616161)),
       'zip' => (Icons.folder_zip, const Color(0xFFF57C00)),
       _ => (Icons.insert_drive_file, scheme.outline),

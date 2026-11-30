@@ -16,7 +16,7 @@ class IntentService {
   static Future<bool> openWith(String path, String name, String mime) async {
     try {
       return await AppLock.instance
-              .whileAway(() => _channel.invokeMethod<bool>('openWith', {'path': path, 'name': name, 'mime': mime})) ??
+              .whileAway<bool?>(() => _channel.invokeMethod<bool>('openWith', {'path': path, 'name': name, 'mime': mime})) ??
           false;
     } catch (_) {
       return false;

@@ -13,10 +13,12 @@ import '../services/pdf_open.dart';
 import '../services/recent_store.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/organize_dialogs.dart';
+import '../widgets/share_small.dart';
 import 'compress_page.dart';
 import 'organize_page.dart';
 import 'protect_page.dart';
 import 'split_page.dart';
+import 'tools/export_page.dart';
 import 'tools/fill_form_page.dart';
 import 'tools/unlock_page.dart';
 import 'tools/ocr_page.dart';
@@ -315,6 +317,9 @@ class _DocumentPageState extends State<DocumentPage> {
                 ('ocr', Icons.document_scanner_outlined, 'OCR (make text searchable)'),
                 ('excel', Icons.table_chart_outlined, 'PDF to Excel'),
                 ('jpg', Icons.image_outlined, 'PDF to JPG'),
+                ('long', Icons.view_day_outlined, 'Long image (all pages in one JPG)'),
+                ('pptx', Icons.slideshow_outlined, 'PDF to PowerPoint'),
+                ('small', Icons.compress, 'Share small copy (email / upload)'),
                 ('sign', Icons.draw_outlined, 'Sign'),
                 ('stamp', Icons.approval_outlined, 'Stamp (Approved, Paid…)'),
                 ('fill', Icons.edit_note, 'Fill form'),
@@ -356,6 +361,12 @@ class _DocumentPageState extends State<DocumentPage> {
         await _push(PdfToExcelPage(path: _path, name: _name));
       case 'jpg':
         await _push(PdfToImagesPage(path: _path, name: _name));
+      case 'long':
+        await _push(ExportPage(path: _path, name: _name, kind: ExportKind.longImage));
+      case 'pptx':
+        await _push(ExportPage(path: _path, name: _name, kind: ExportKind.pptx));
+      case 'small':
+        await shareSmallCopy(context, _path, _name);
       case 'sign':
         await _push(PdfEditorPage(path: _path, name: _name, mode: EditorMode.sign));
       case 'stamp':

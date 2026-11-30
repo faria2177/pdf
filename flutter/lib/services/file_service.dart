@@ -159,6 +159,7 @@ class FileService {
         '.gif' => 'image/gif',
         '.docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         '.xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        '.pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
         '.txt' => 'text/plain',
         '.zip' => 'application/zip',
         _ => 'application/octet-stream',

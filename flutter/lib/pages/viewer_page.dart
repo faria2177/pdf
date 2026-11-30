@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/file_service.dart';
 import '../services/pdf_open.dart';
+import '../services/reading_position.dart';
 import '../services/recent_store.dart';
 import '../utils/image_tools.dart';
 import '../widgets/dialogs.dart';
@@ -31,10 +32,11 @@ const _invertColors = ColorFilter.matrix([
 ]);
 
 class ViewerPage extends StatefulWidget {
-  const ViewerPage({required this.path, required this.name, this.initialPage = 1, super.key});
+  const ViewerPage({required this.path, required this.name, this.initialPage = 0, super.key});
 
   final String path;
   final String name;
+  /// Page to open at (1-based); 0 = where the reader left off last time.
   final int initialPage;
 
   @override
@@ -61,6 +63,7 @@ class _ViewerPageState extends State<ViewerPage> {
 
   @override
   void dispose() {
+    if (_document != null) ReadingPosition.set(widget.path, _page);
     _searcher?.removeListener(_update);
     _searcher?.dispose();
     _searchController.dispose();
@@ -541,8 +544,23 @@ class _ViewerPageState extends State<ViewerPage> {
                 _document = document;
                 _searcher = searcher;
               });
-              if (widget.initialPage > 1) {
-                await controller.goToPage(pageNumber: widget.initialPage.clamp(1, document.pages.length), anchor: PdfPageAnchor.top);
+              var start = widget.initialPage;
+              var resumed = false;
+              if (start == 0) {
+                start = await ReadingPosition.get(widget.path) ?? 1;
+                resumed = start > 1 && start <= document.pages.length;
+              }
+              if (start > 1) {
+                await controller.goToPage(pageNumber: start.clamp(1, document.pages.length), anchor: PdfPageAnchor.top);
+              }
+              if (resumed && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content: Text('Continued from page $start'),
+                  action: SnackBarAction(
+                    label: 'Go to start',
+                    onPressed: () => _controller.goToPage(pageNumber: 1, anchor: PdfPageAnchor.top),
+                  ),
+                ));
               }
               final outline = await document.loadOutline();
               if (mounted) setState(() => _outline = outline);
