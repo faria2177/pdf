@@ -1,0 +1,29 @@
+name: Full code check (CamStudio)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: flutter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.1"
+          cache: true
+      - name: Prepare
+        run: |
+          flutter create --platforms=android --org com.faria2177 --project-name pdf_studio .
+          rm -f test/widget_test.dart
+          flutter pub get
+      - name: Analyze everything (report only)
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib test > analyze.txt 2>&1 || true; grep -cE "error •" analyze.txt || true; grep -E "error •|warning •" analyze.txt | head -200; echo "---- infos by rule"; grep "info •" analyze.txt | sed -E 's/.* • ([a-z_]+)$/\1/' | sort | uniq -c | sort -rn | head -30
+      - name: All tests (report only)
+        run: flutter test --reporter compact 2>&1 | tail -60 || true
+      - name: Outdated packages
+        run: flutter pub outdated --no-dev-dependencies 2>&1 | head -60 || true
