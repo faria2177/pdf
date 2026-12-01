@@ -186,36 +186,183 @@ List<Rect?> approxChars(Rect box, String text) {
   return out;
 }
 
-/// Snaps rough character boxes (from a text layer added by OCR, or estimated)
-/// to the real ink on the page: each letter gets the ink between the midpoints
-/// to its neighbours, cut tight (the underline left out). When the ink splits
-/// into exactly one blob per letter, those blobs are used as they are.
+/// Relative advance widths of a Times-like serif (per 1000 em): used only to
+/// tell which piece of ink belongs to which letter.
+const _times = {
+  ' ': 250, '!': 333, '"': 408, '#': 500, r'$': 500, '%': 833, '&': 778, "'": 180, '(': 333, ')': 333, //
+  '*': 500, '+': 564, ',': 250, '-': 333, '.': 250, '/': 278, ':': 278, ';': 278, '<': 564, '=': 564,
+  '>': 564, '?': 444, '@': 921, '[': 333, ']': 333, '_': 500, '|': 200,
+  'A': 722, 'B': 667, 'C': 667, 'D': 722, 'E': 611, 'F': 556, 'G': 722, 'H': 722, 'I': 333, 'J': 389,
+  'K': 722, 'L': 611, 'M': 889, 'N': 722, 'O': 722, 'P': 556, 'Q': 722, 'R': 667, 'S': 556, 'T': 611,
+  'U': 722, 'V': 722, 'W': 944, 'X': 722, 'Y': 722, 'Z': 611,
+  'a': 444, 'b': 500, 'c': 444, 'd': 500, 'e': 444, 'f': 333, 'g': 500, 'h': 500, 'i': 278, 'j': 278,
+  'k': 500, 'l': 278, 'm': 778, 'n': 500, 'o': 500, 'p': 500, 'q': 500, 'r': 333, 's': 389, 't': 278,
+  'u': 500, 'v': 500, 'w': 722, 'x': 500, 'y': 500, 'z': 444,
+};
+
+double _adv(String ch) {
+  final v = _times[ch];
+  if (v != null) return v.toDouble();
+  final c = ch.codeUnitAt(0);
+  if (c >= 0x30 && c <= 0x39) return 500;
+  return 600;
+}
+
+/// Finds each letter's box from the ink alone, like reading the line by eye:
+///  1. the line's ink is split into blobs at empty columns (underline left out),
+///  2. the widest gaps are the spaces between words,
+///  3. inside a word, letters are matched to blobs by width (a blob can hold
+///     several touching letters, a letter can be broken into pieces), using
+///     the proportions of a Times-like font,
+///  4. blobs with several letters are cut at the thinnest column near the
+///     expected split.
+/// [rough] boxes are only a fallback when the ink can't be read this way.
 List<Rect?> refineChars(PageRaster r, Rect box, String text, List<Rect?> rough, {Underline? under}) {
-  if (rough.length != text.length) return rough;
-  final exact = segmentLine(r, box, text, under: under);
-  if (exact.isNotEmpty) return exact;
   final x0 = box.left.floor().clamp(0, r.w - 1), x1 = box.right.ceil().clamp(1, r.w);
   final y0 = box.top.floor().clamp(0, r.h - 1), y1 = box.bottom.ceil().clamp(1, r.h);
-  final idx = [for (var i = 0; i < text.length; i++) if (rough[i] != null) i];
+  final n = x1 - x0;
+  if (n < 4 || y1 - y0 < 4 || text.trim().isEmpty) return rough;
+  final col = List<int>.filled(n, 0);
+  for (var x = x0; x < x1; x++) {
+    for (var y = y0; y < y1; y++) {
+      if (under != null && under.covers(y)) continue;
+      if (_ink(r, x, y)) col[x - x0]++;
+    }
+  }
+  // blobs: runs of inked columns (a 1-column break inside a letter is bridged)
+  final blobs = <(int, int)>[];
+  var start = -1;
+  for (var i = 0; i <= n; i++) {
+    final on = i < n && col[i] > 0;
+    if (on && start < 0) start = i;
+    if (!on && start >= 0) {
+      if (blobs.isNotEmpty && start - blobs.last.$2 <= 1 && i - start <= 2) {
+        blobs[blobs.length - 1] = (blobs.last.$1, i);
+      } else {
+        blobs.add((start, i));
+      }
+      start = -1;
+    }
+  }
+  final words = <(int, int)>[]; // char index ranges of words
+  for (var i = 0; i < text.length;) {
+    if (text[i] == ' ') {
+      i++;
+      continue;
+    }
+    var j = i;
+    while (j < text.length && text[j] != ' ') {
+      j++;
+    }
+    words.add((i, j));
+    i = j;
+  }
+  if (blobs.isEmpty || words.isEmpty) return rough;
+  // word breaks: the widest gaps
+  final gaps = [for (var k = 1; k < blobs.length; k++) (blobs[k].$1 - blobs[k - 1].$2, k)]..sort((a, b) => b.$1.compareTo(a.$1));
+  if (gaps.length < words.length - 1) return rough;
+  final cuts = [for (var k = 0; k < words.length - 1; k++) gaps[k].$2]..sort();
+  final groups = <List<(int, int)>>[];
+  var from = 0;
+  for (final c in [...cuts, blobs.length]) {
+    groups.add(blobs.sublist(from, c));
+    from = c;
+  }
   final out = List<Rect?>.filled(text.length, null);
-  for (var k = 0; k < idx.length; k++) {
-    final c = rough[idx[k]]!;
-    final lo = k == 0 ? box.left : (rough[idx[k - 1]]!.right + c.left) / 2;
-    final hi = k == idx.length - 1 ? box.right : (c.right + rough[idx[k + 1]]!.left) / 2;
-    var l = 1 << 30, t = 1 << 30, rr = -1, b = -1;
-    for (var x = math.max(x0, lo.floor()); x < math.min(x1, hi.ceil()); x++) {
-      for (var y = y0; y < y1; y++) {
-        if (under != null && under.covers(y)) continue;
-        if (!_ink(r, x, y)) continue;
-        l = math.min(l, x);
-        rr = math.max(rr, x);
-        t = math.min(t, y);
-        b = math.max(b, y);
+  for (var wi = 0; wi < words.length; wi++) {
+    final (ws, we) = words[wi];
+    final bl = groups[wi];
+    if (bl.isEmpty) continue;
+    final exp = [for (var i = ws; i < we; i++) _adv(text[i])];
+    final scale = (bl.last.$2 - bl.first.$1) / exp.fold(0.0, (a, b) => a + b);
+    final nl = exp.length, nb = bl.length;
+    // dp[i][j]: best cost for the first i letters on the first j blobs
+    const inf = 1e18;
+    final dp = List.generate(nl + 1, (_) => List<double>.filled(nb + 1, inf));
+    final back = List.generate(nl + 1, (_) => List<(int, int)>.filled(nb + 1, (0, 0)));
+    dp[0][0] = 0;
+    for (var i = 0; i <= nl; i++) {
+      for (var j = 0; j <= nb; j++) {
+        if (dp[i][j] >= inf) continue;
+        // k letters on 1 blob, or 1 letter on m blobs
+        for (var k = 1; k <= 4 && i + k <= nl; k++) {
+          for (var m = 1; m <= (k == 1 ? 3 : 1) && j + m <= nb; m++) {
+            var e = 0.0;
+            for (var t = i; t < i + k; t++) {
+              e += exp[t];
+            }
+            final width = (bl[j + m - 1].$2 - bl[j].$1).toDouble();
+            final ratio = width / math.max(1, e * scale);
+            final c = dp[i][j] + math.pow(math.log(math.max(.05, ratio)), 2) * k + (k > 1 ? .15 * (k - 1) : 0) + (m > 1 ? .2 : 0);
+            if (c < dp[i + k][j + m]) {
+              dp[i + k][j + m] = c;
+              back[i + k][j + m] = (i, j);
+            }
+          }
+        }
       }
     }
-    out[idx[k]] = rr < 0 ? c : Rect.fromLTRB(l.toDouble(), t.toDouble(), rr + 1.0, b + 1.0);
+    if (dp[nl][nb] >= inf) continue;
+    // walk back and place the letters
+    var i = nl, j = nb;
+    while (i > 0) {
+      final (pi, pj) = back[i][j];
+      final left = bl[pj].$1, right = bl[j - 1].$2;
+      if (i - pi == 1) {
+        out[ws + pi] = _tight(r, x0 + left, x0 + right, y0, y1, under);
+      } else {
+        // several letters in one blob: cut at the thinnest columns near the expected splits
+        var e = 0.0;
+        for (var t = pi; t < i; t++) {
+          e += exp[t];
+        }
+        var cursor = left.toDouble();
+        var prevCut = left;
+        for (var t = pi; t < i; t++) {
+          cursor += (right - left) * exp[t] / e;
+          int cut;
+          if (t == i - 1) {
+            cut = right;
+          } else {
+            final win = math.max(1, ((right - left) * exp[t] / e * .25).round());
+            cut = cursor.round();
+            var best = 1 << 30;
+            for (var c = math.max(prevCut + 1, cursor.round() - win); c <= math.min(right - 1, cursor.round() + win); c++) {
+              if (col[c] < best) {
+                best = col[c];
+                cut = c;
+              }
+            }
+          }
+          out[ws + t] = _tight(r, x0 + prevCut, x0 + cut, y0, y1, under);
+          prevCut = cut;
+        }
+      }
+      i = pi;
+      j = pj;
+    }
+  }
+  // anything not read from the ink keeps its rough box
+  for (var i = 0; i < text.length; i++) {
+    if (out[i] == null && text[i] != ' ' && i < rough.length) out[i] = rough[i];
   }
   return out;
+}
+
+/// Tight box of the ink between columns [xa, xb) of the line.
+Rect _tight(PageRaster r, int xa, int xb, int y0, int y1, Underline? under) {
+  var t = 1 << 30, b = -1;
+  for (var x = xa; x < xb; x++) {
+    for (var y = y0; y < y1; y++) {
+      if (under != null && under.covers(y)) continue;
+      if (_ink(r, x, y)) {
+        if (y < t) t = y;
+        if (y > b) b = y;
+      }
+    }
+  }
+  if (b < 0) return Rect.fromLTRB(xa.toDouble(), y0.toDouble(), xb.toDouble(), y1.toDouble());
+  return Rect.fromLTRB(xa.toDouble(), t.toDouble(), xb.toDouble(), b + 1.0);
 }
 
 class _Glyph {
