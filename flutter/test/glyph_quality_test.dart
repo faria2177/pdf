@@ -98,7 +98,7 @@ void main() {
       print('GLYPH ${c['text']}: IoU ${score.toStringAsFixed(3)}');
       // a word set with the line's own letters must match almost exactly; one that
       // borrows most letters from a regular line (bold "Monthly") only roughly
-      expect(score, greaterThan(c['text'] == 'Monthly Income' ? .42 : .9));
+      expect(score, greaterThan(c['text'] == 'Monthly Income' ? .6 : .95));
     });
   }
   tearDownAll(() {
