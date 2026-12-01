@@ -484,6 +484,17 @@ _Glyph _erode(_Glyph g) {
   return _Glyph(g.w, g.h, a);
 }
 
+/// Firms up a scaled letter: scaling blurs the strokes into grey; this brings
+/// their cores back to full ink while keeping a soft edge.
+_Glyph _firm(_Glyph g) {
+  final a = Uint8List(g.alpha.length);
+  for (var i = 0; i < a.length; i++) {
+    final v = ((g.alpha[i] / 255 - .12) / .58).clamp(0.0, 1.0);
+    a[i] = (v * v * (3 - 2 * v) * 255).round();
+  }
+  return _Glyph(g.w, g.h, a);
+}
+
 /// Brings a borrowed letter to the stroke weight of the line it goes into;
 /// [source] is the stroke weight it came with (already scaled).
 _Glyph _matchWeight(_Glyph g, double target, double source) {
@@ -641,7 +652,7 @@ Future<(List<Rect?>, Rect)> rewriteLine(
       if (best != null) {
         final src = _cut(r, best.chars[bestI]!, best.band, inkLum, skip: best.under);
         final k = targetH / (best.band.$2 - best.band.$1);
-        g = _matchWeight(_scale(src, k), targetStroke, lineStroke(r, best, inkLum) * k);
+        g = _firm(_matchWeight(_scale(src, k), targetStroke, lineStroke(r, best, inkLum) * k));
       }
     }
     if (g == null) {
