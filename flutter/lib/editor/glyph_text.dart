@@ -412,7 +412,8 @@ class _Glyph {
 /// Ink coverage of [rect] (x) within the line band (y); rows of [skip] (the
 /// underline) are left empty so no piece of rule travels with the letter.
 _Glyph _cut(PageRaster r, Rect rect, (double, double) band, double inkLum, {Underline? skip}) {
-  final x0 = (rect.left - 1).floor().clamp(0, r.w - 1), x1 = (rect.right + 1).ceil().clamp(1, r.w);
+  // exactly the letter's columns: a margin would pick up the neighbours' ink
+  final x0 = rect.left.round().clamp(0, r.w - 1), x1 = rect.right.round().clamp(1, r.w);
   final y0 = band.$1.floor().clamp(0, r.h - 1), y1 = band.$2.ceil().clamp(1, r.h);
   final w = math.max(1, x1 - x0), h = math.max(1, y1 - y0);
   final a = Uint8List(w * h);
@@ -483,10 +484,11 @@ _Glyph _erode(_Glyph g) {
   return _Glyph(g.w, g.h, a);
 }
 
-/// Brings a borrowed letter to the stroke weight of the line it goes into.
-_Glyph _matchWeight(_Glyph g, double target) {
+/// Brings a borrowed letter to the stroke weight of the line it goes into;
+/// [source] is the stroke weight it came with (already scaled).
+_Glyph _matchWeight(_Glyph g, double target, double source) {
   if (target <= 0) return g;
-  final s = g.stroke;
+  final s = source;
   if (s <= 0) return g;
   final d = target - s;
   if (d >= .8) return _dilate(g, d.round().clamp(1, 6));
@@ -540,11 +542,10 @@ Future<_Glyph> _render(String ch, GlyphLine line, bool bold, bool serif) async {
   while (rr > l + 1 && empty(rr - 1)) {
     rr--;
   }
-  // 1 px margin each side, like glyphs cut from the page
-  final tw = rr - l + 2;
+  final tw = rr - l;
   final t = Uint8List(tw * bandH);
   for (var y = 0; y < bandH; y++) {
-    t.setRange(y * tw + 1, y * tw + 1 + (rr - l), a, y * w + l);
+    t.setRange(y * tw, (y + 1) * tw, a, y * w + l);
   }
   return _Glyph(tw, bandH, t);
 }
@@ -586,16 +587,14 @@ Future<(List<Rect?>, Rect)> rewriteLine(
   bool serif = true,
 }) async {
   final old = line.text;
+  // the unchanged start is kept as it is on the page, letter for letter
   var p = 0;
-  while (p < old.length && p < newText.length && old[p] == newText[p]) {
+  while (p < old.length && p < newText.length && old[p] == newText[p] && p < line.chars.length) {
     p++;
   }
-  // keep whole words of the unchanged start only (letters inside a changed word are redrawn)
-  bool intact(int k) => (k >= old.length || old[k] == ' ') && (k >= newText.length || newText[k] == ' ');
-  if (!intact(p)) {
-    while (p > 0 && old[p - 1] != ' ') {
-      p--;
-    }
+  // a letter with no box of its own can't be kept apart: start at its word
+  while (p > 0 && old[p - 1] != ' ' && line.chars[p - 1] == null) {
+    p--;
   }
   final band = line.band;
   final inkLum = (ink.r * 255) * .3 + (ink.g * 255) * .59 + (ink.b * 255) * .11;
@@ -641,10 +640,15 @@ Future<(List<Rect?>, Rect)> rewriteLine(
       }
       if (best != null) {
         final src = _cut(r, best.chars[bestI]!, best.band, inkLum, skip: best.under);
-        g = _matchWeight(_scale(src, targetH / (best.band.$2 - best.band.$1)), targetStroke);
+        final k = targetH / (best.band.$2 - best.band.$1);
+        g = _matchWeight(_scale(src, k), targetStroke, lineStroke(r, best, inkLum) * k);
       }
     }
-    g ??= _matchWeight(await _render(ch, line, bold, serif), targetStroke);
+    if (g == null) {
+      final rendered = await _render(ch, line, bold, serif);
+      final probe = await _render(bold ? 'n' : 'l', line, bold, serif);
+      g = _matchWeight(rendered, targetStroke, probe.stroke);
+    }
     return cache[ch] = g;
   }
 
@@ -672,8 +676,7 @@ Future<(List<Rect?>, Rect)> rewriteLine(
       if (line.chars[i] != null) lastRight = line.chars[i]!.right;
     }
     cursor = lastRight + (old[p - 1] == ' ' ? line.spaceWidth : line.tracking);
-    // eraseInk grows its rect by 2 px and the ink by 1 px: stay clear of the kept letters
-    eraseLeft = lastRight + 3;
+    eraseLeft = lastRight;
   }
   var lastGlyphRight = cursor;
   for (var i = p; i < newText.length; i++) {
@@ -691,11 +694,11 @@ Future<(List<Rect?>, Rect)> rewriteLine(
       final (_, bottom) = g.rows;
       if (bottom >= 0) dy = (baselineInBand - (bottom + 1)).round().clamp(-(g.h ~/ 3), g.h ~/ 3);
     }
-    final x = cursor.round() - 1, y = band.$1.floor() + dy;
+    final x = cursor.round(), y = band.$1.floor() + dy;
     placed.add((x, y, g));
     newChars[i] = _inkBox(g, x, y);
     lastGlyphRight = newChars[i]!.right;
-    cursor += g.w - 2 + line.tracking;
+    cursor += g.w + line.tracking;
   }
 
   final area = Rect.fromLTRB(
@@ -705,9 +708,14 @@ Future<(List<Rect?>, Rect)> rewriteLine(
     math.max(band.$2, under == null ? line.box.bottom : under.bottom + 2.0) + 4,
   );
   r.group(area, () {
-    // clear the changed part (and its piece of underline)
-    r.eraseInk(Rect.fromLTRB(eraseLeft, math.min(band.$1, line.box.top), line.box.right + 2,
-        math.max(band.$2, under == null ? line.box.bottom : under.bottom + 1.0)));
+    // clear the changed part (and its piece of underline) — strictly right of
+    // the kept letters, so not even their anti-aliased edge is touched
+    final clear = Rect.fromLTRB(eraseLeft.roundToDouble(), math.min(band.$1, line.box.top).floorToDouble(),
+        (line.box.right + 2).ceilToDouble(), math.max(band.$2, under == null ? line.box.bottom : under.bottom + 1.0).ceilToDouble());
+    if (clear.width > 0 && clear.height > 0) {
+      r.eraseInk(clear,
+          mask: Uint8List(clear.width.ceil() * clear.height.ceil())..fillRange(0, clear.width.ceil() * clear.height.ceil(), 1));
+    }
     for (final (x, y, g) in placed) {
       r.blendAlpha(x, y, g.w, g.h, g.alpha, ink);
     }
