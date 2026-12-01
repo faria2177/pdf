@@ -113,8 +113,13 @@ jobs:
         working-directory: .
         run: |
           TAG="studio-v${VER}-b${{ github.run_number }}"
-          PREV_B=$(git tag -l 'studio-v*' | sed -n 's/.*-b\([0-9]*\)$/\1/p' | sort -n | tail -1)
+          # notes compare with the last build of an OLDER version
+          PREV_B=$(git tag -l 'studio-v*' | grep -v "^studio-v${VER}-b" | sed -n 's/.*-b\([0-9]*\)$/\1/p' | sort -n | tail -1)
           PREV=$(git tag -l "studio-v*-b${PREV_B}" | head -1)
+          # a version gets one real release; later builds of the same version are
+          # pre-releases (downloadable for testing, never offered as an app update)
+          PRE=""
+          if git tag -l "studio-v${VER}-b*" | grep -q .; then PRE="--prerelease"; fi
           {
             if [ -z "$PREV" ] || ! git diff --quiet "$PREV" HEAD -- flutter/whats_new.md; then
               echo "## What's new"
@@ -132,4 +137,4 @@ jobs:
             echo "Install the **arm64** APK on most phones (arm32 only for old 32-bit devices). Commit ${{ github.sha }}."
           } > notes.md
           cat notes.md
-          gh release create "$TAG" "$APK" "$APK32" --title "CamStudio $TAG" --notes-file notes.md
+          gh release create "$TAG" "$APK" "$APK32" --title "CamStudio $TAG" --notes-file notes.md $PRE
