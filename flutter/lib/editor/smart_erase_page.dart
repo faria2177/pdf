@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../widgets/dialogs.dart';
 import 'page_raster.dart';
 import 'raster_edit_base.dart';
 
