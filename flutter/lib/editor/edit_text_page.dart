@@ -29,12 +29,16 @@ class _Line {
   /// Box of every character (pixels), when known: lets edits reuse the page's own letters.
   List<Rect?> chars;
 
-  GlyphLine get glyphs => GlyphLine(box, text, chars);
+  /// The line's underline (found when the page was read).
+  Underline? under;
+
+  GlyphLine get glyphs => GlyphLine(box, text, chars, under: under);
 
   _Line copy() => _Line(box, text, fontPx, [...chars])
     ..color = color
     ..bold = bold
-    ..removed = removed;
+    ..removed = removed
+    ..under = under;
 }
 
 /// "Edit Text": tap a line, then Copy / Delete / Select All, or Edit Text,
@@ -100,7 +104,8 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
       // every letter's box snapped to the real ink (text layers added by OCR are
       // only roughly placed; scans have no letter boxes at all)
       final rough = l.chars.length == l.text.length ? l.chars : approxChars(l.box, l.text);
-      l.chars = refineChars(r, l.box, l.text, rough);
+      l.under = detectUnderline(r, l.box);
+      l.chars = refineChars(r, l.box, l.text, rough, under: l.under);
     }
     _lines[index] = found;
     if (found.isEmpty && mounted) toast(context, 'No text found on this page');
@@ -202,7 +207,8 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
       final (c, bold) = r.inkStyle(l.box);
       l.color = c;
       l.bold = bold;
-      l.chars = refineChars(r, l.box, l.text, approxChars(l.box, l.text));
+      l.under = detectUnderline(r, l.box);
+      l.chars = refineChars(r, l.box, l.text, approxChars(l.box, l.text), under: l.under);
     }
     if (!mounted) return;
     setState(() {
@@ -260,7 +266,7 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
         for (final i in idx) {
           final l = _pageLines[i];
           final u = findUnderline(r, l.glyphs);
-          r.eraseInk(u == null ? l.box : l.box.expandToInclude(Rect.fromLTRB(u.$3, u.$1.toDouble(), u.$4, u.$2 + 1.0)));
+          r.eraseInk(u == null ? l.box : l.box.expandToInclude(Rect.fromLTRB(u.left, u.top.toDouble(), u.right, u.bottom + 1.0)));
         }
       });
       return idx.length;
@@ -278,7 +284,7 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
     await runEdit('AI is processing', (r) async {
       if (newText.isEmpty) {
         final u = findUnderline(r, l.glyphs);
-        r.eraseInk(u == null ? l.box : l.box.expandToInclude(Rect.fromLTRB(u.$3, u.$1.toDouble(), u.$4, u.$2 + 1.0)));
+        r.eraseInk(u == null ? l.box : l.box.expandToInclude(Rect.fromLTRB(u.left, u.top.toDouble(), u.right, u.bottom + 1.0)));
       } else if (l.chars.length == l.text.length && l.chars.any((c) => c != null)) {
         // the page's own letters: same font, size, weight and colour
         final (chars, box) = await rewriteLine(

@@ -6,21 +6,34 @@ import 'package:flutter/painting.dart';
 
 import 'page_raster.dart';
 
+/// A horizontal rule under a line of text: rows [top]..[bottom], from [left] to [right].
+class Underline {
+  const Underline(this.top, this.bottom, this.left, this.right);
+  final int top, bottom;
+  final double left, right;
+
+  bool covers(int y) => y >= top - 1 && y <= bottom + 1;
+}
+
 /// A line of text on the page picture, with a box per character (pixels).
 class GlyphLine {
-  GlyphLine(this.box, this.text, this.chars);
+  GlyphLine(this.box, this.text, this.chars, {this.under});
   final Rect box;
   final String text;
 
   /// One entry per UTF-16 unit of [text]; null for spaces or when unknown.
   final List<Rect?> chars;
 
+  /// The line's underline, if it has one (kept out of the letter shapes).
+  final Underline? under;
+
   bool get hasChars => chars.length == text.length && chars.any((c) => c != null);
 
   // measured once
   double? _baseline, _em;
+  double? stroke;
 
-  static const _flat = 'acemnorsuvwxzACEHIKLMNORSTUVWXZ0123456789';
+  static const flat = 'acemnorsuvwxzACEHIKLMNORSTUVWXZ0123456789';
   static const _tall = 'ABCDEFGHIJKLMNOPRSTUVWXYZ0123456789bdfhklt';
 
   double _median(List<double> v, double fallback) {
@@ -32,7 +45,7 @@ class GlyphLine {
   /// Text baseline (y of the bottom of letters without descenders).
   double get baseline => _baseline ??= _median([
         for (var i = 0; i < text.length && i < chars.length; i++)
-          if (chars[i] != null && _flat.contains(text[i])) chars[i]!.bottom
+          if (chars[i] != null && flat.contains(text[i])) chars[i]!.bottom
       ], box.bottom - box.height * .2);
 
   /// Height of capitals / tall letters.
@@ -66,10 +79,51 @@ class GlyphLine {
   }
 }
 
-/// Splits a line without character boxes (OCR) into glyph blobs by the gaps
-/// between ink columns. Returns boxes for the non-space characters, or empty
+double _lum(Uint8List p, int i) => (p[i] * 77 + p[i + 1] * 150 + p[i + 2] * 29) / 256;
+
+bool _ink(PageRaster r, int x, int y, [double margin = 55]) {
+  final (pr, pg, pb) = r.paperAt(x, y);
+  return _lum(r.px, (y * r.w + x) * 4) < pr * .3 + pg * .59 + pb * .11 - margin;
+}
+
+/// Finds a rule under the text in [box] (or just below it): rows where one
+/// unbroken run of ink spans most of the line. Letters never do that, so this
+/// tells an underline apart from the text itself.
+Underline? detectUnderline(PageRaster r, Rect box) {
+  final x0 = box.left.floor().clamp(0, r.w - 1), x1 = box.right.ceil().clamp(1, r.w);
+  final width = x1 - x0;
+  if (width < 16) return null;
+  final ys = (box.top + box.height * .45).floor(), ye = (box.bottom + box.height * .35).ceil();
+  final rows = <int>[];
+  var left = x1.toDouble(), right = x0.toDouble();
+  for (var y = math.max(0, ys); y < math.min(r.h, ye); y++) {
+    var run = 0, best = 0, bestEnd = 0;
+    for (var x = x0; x < x1; x++) {
+      if (_ink(r, x, y, 60)) {
+        run++;
+        if (run > best) {
+          best = run;
+          bestEnd = x;
+        }
+      } else {
+        run = 0;
+      }
+    }
+    if (best > math.max(16, width * .45)) {
+      if (rows.isNotEmpty && y - rows.last > 2) break; // a second rule further down: not ours
+      rows.add(y);
+      left = math.min(left, (bestEnd - best + 1).toDouble());
+      right = math.max(right, bestEnd + 1.0);
+    }
+  }
+  if (rows.isEmpty || rows.length > math.max(3, box.height * .25)) return null;
+  return Underline(rows.first, rows.last, left, right);
+}
+
+/// Splits a line into glyph blobs by the gaps between ink columns (the
+/// underline left out). Returns boxes for the non-space characters, or empty
 /// when the blob count doesn't match the text.
-List<Rect?> segmentLine(PageRaster r, Rect box, String text) {
+List<Rect?> segmentLine(PageRaster r, Rect box, String text, {Underline? under}) {
   final x0 = box.left.floor().clamp(0, r.w - 1), x1 = box.right.ceil().clamp(0, r.w);
   final y0 = box.top.floor().clamp(0, r.h - 1), y1 = box.bottom.ceil().clamp(0, r.h);
   if (x1 - x0 < 4 || y1 - y0 < 4) return const [];
@@ -77,10 +131,8 @@ List<Rect?> segmentLine(PageRaster r, Rect box, String text) {
   final top = List<int>.filled(x1 - x0, 1 << 30), bot = List<int>.filled(x1 - x0, -1);
   for (var x = x0; x < x1; x++) {
     for (var y = y0; y < y1; y++) {
-      final i = (y * r.w + x) * 4;
-      final l = (r.px[i] * 77 + r.px[i + 1] * 150 + r.px[i + 2] * 29) >> 8;
-      final (pr, pg, pb) = r.paperAt(x, y);
-      if (l < pr * .3 + pg * .59 + pb * .11 - 60) {
+      if (under != null && under.covers(y)) continue;
+      if (_ink(r, x, y, 60)) {
         col[x - x0] = true;
         top[x - x0] = math.min(top[x - x0], y);
         bot[x - x0] = math.max(bot[x - x0], y);
@@ -117,7 +169,9 @@ List<Rect?> approxChars(Rect box, String text) {
   if (text.isEmpty) return const [];
   final widths = <double>[];
   for (var i = 0; i < text.length; i++) {
-    widths.add(text[i] == ' ' ? PageRaster.textWidth('a a', 20) - PageRaster.textWidth('aa', 20) : PageRaster.textWidth(text[i], 20));
+    widths.add(text[i] == ' '
+        ? PageRaster.textWidth('a a', 20) - PageRaster.textWidth('aa', 20)
+        : PageRaster.textWidth(text[i], 20));
   }
   final total = widths.fold(0.0, (a, b) => a + b);
   if (total <= 0) return const [];
@@ -134,21 +188,14 @@ List<Rect?> approxChars(Rect box, String text) {
 
 /// Snaps rough character boxes (from a text layer added by OCR, or estimated)
 /// to the real ink on the page: each letter gets the ink between the midpoints
-/// to its neighbours, cut tight. When the ink splits into exactly one blob per
-/// letter, those blobs are used as they are. Letter shapes cut from these boxes
-/// are clean, which is what makes redrawn text match the original.
-List<Rect?> refineChars(PageRaster r, Rect box, String text, List<Rect?> rough) {
+/// to its neighbours, cut tight (the underline left out). When the ink splits
+/// into exactly one blob per letter, those blobs are used as they are.
+List<Rect?> refineChars(PageRaster r, Rect box, String text, List<Rect?> rough, {Underline? under}) {
   if (rough.length != text.length) return rough;
-  final exact = segmentLine(r, box, text);
+  final exact = segmentLine(r, box, text, under: under);
   if (exact.isNotEmpty) return exact;
   final x0 = box.left.floor().clamp(0, r.w - 1), x1 = box.right.ceil().clamp(1, r.w);
   final y0 = box.top.floor().clamp(0, r.h - 1), y1 = box.bottom.ceil().clamp(1, r.h);
-  bool inkAt(int x, int y) {
-    final i = (y * r.w + x) * 4;
-    final (pr, pg, pb) = r.paperAt(x, y);
-    return _lum(r.px, i) < pr * .3 + pg * .59 + pb * .11 - 55;
-  }
-
   final idx = [for (var i = 0; i < text.length; i++) if (rough[i] != null) i];
   final out = List<Rect?>.filled(text.length, null);
   for (var k = 0; k < idx.length; k++) {
@@ -158,7 +205,8 @@ List<Rect?> refineChars(PageRaster r, Rect box, String text, List<Rect?> rough) 
     var l = 1 << 30, t = 1 << 30, rr = -1, b = -1;
     for (var x = math.max(x0, lo.floor()); x < math.min(x1, hi.ceil()); x++) {
       for (var y = y0; y < y1; y++) {
-        if (!inkAt(x, y)) continue;
+        if (under != null && under.covers(y)) continue;
+        if (!_ink(r, x, y)) continue;
         l = math.min(l, x);
         rr = math.max(rr, x);
         t = math.min(t, y);
@@ -174,20 +222,59 @@ class _Glyph {
   _Glyph(this.w, this.h, this.alpha);
   final int w, h;
   final Uint8List alpha;
+
+  /// First and last row with solid ink (-1 when empty).
+  (int, int) get rows {
+    var t = -1, b = -1;
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        if (alpha[y * w + x] > 110) {
+          if (t < 0) t = y;
+          b = y;
+          break;
+        }
+      }
+    }
+    return (t, b);
+  }
+
+  /// Typical thickness of vertical strokes (median horizontal run of ink in
+  /// the middle of the letter), in pixels.
+  double get stroke {
+    final (t, b) = rows;
+    if (t < 0) return 0;
+    final runs = <int>[];
+    final y0 = t + ((b - t) * .3).round(), y1 = t + ((b - t) * .75).round();
+    for (var y = y0; y <= y1; y++) {
+      var run = 0;
+      for (var x = 0; x <= w; x++) {
+        if (x < w && alpha[y * w + x] > 110) {
+          run++;
+        } else if (run > 0) {
+          runs.add(run);
+          run = 0;
+        }
+      }
+    }
+    if (runs.isEmpty) return 0;
+    runs.sort();
+    return runs[runs.length ~/ 2].toDouble();
+  }
 }
 
-double _lum(Uint8List p, int i) => (p[i] * 77 + p[i + 1] * 150 + p[i + 2] * 29) / 256;
-
-/// Ink coverage of [rect] (x) within the line band (y) on the original page.
-_Glyph _cut(PageRaster r, Rect rect, (double, double) band, double inkLum) {
+/// Ink coverage of [rect] (x) within the line band (y); rows of [skip] (the
+/// underline) are left empty so no piece of rule travels with the letter.
+_Glyph _cut(PageRaster r, Rect rect, (double, double) band, double inkLum, {Underline? skip}) {
   final x0 = (rect.left - 1).floor().clamp(0, r.w - 1), x1 = (rect.right + 1).ceil().clamp(1, r.w);
   final y0 = band.$1.floor().clamp(0, r.h - 1), y1 = band.$2.ceil().clamp(1, r.h);
   final w = math.max(1, x1 - x0), h = math.max(1, y1 - y0);
   final a = Uint8List(w * h);
   for (var y = 0; y < h; y++) {
+    final gy = y0 + y;
+    if (gy >= r.h || (skip != null && skip.covers(gy))) continue;
     for (var x = 0; x < w; x++) {
-      final gx = x0 + x, gy = y0 + y;
-      if (gx >= r.w || gy >= r.h) continue;
+      final gx = x0 + x;
+      if (gx >= r.w) continue;
       final (pr, pg, pb) = r.paperAt(gx, gy);
       final paper = pr * .3 + pg * .59 + pb * .11;
       final v = (paper - _lum(r.px, (gy * r.w + gx) * 4)) / math.max(25, paper - inkLum);
@@ -202,7 +289,7 @@ _Glyph _scale(_Glyph g, double k) {
   final w = math.max(1, (g.w * k).round()), h = math.max(1, (g.h * k).round());
   final a = Uint8List(w * h);
   for (var y = 0; y < h; y++) {
-    final sy = math.min(g.h - 1.0, (y + .5) / k - .5).clamp(0.0, g.h - 1.0);
+    final sy = ((y + .5) / k - .5).clamp(0.0, g.h - 1.0);
     final y0 = sy.floor(), y1 = math.min(g.h - 1, y0 + 1);
     final ty = sy - y0;
     for (var x = 0; x < w; x++) {
@@ -215,6 +302,49 @@ _Glyph _scale(_Glyph g, double k) {
     }
   }
   return _Glyph(w, h, a);
+}
+
+/// Thicker strokes: each pixel takes the strongest of its [n] left neighbours
+/// (the letter grows [n] px wider, like a bolder cut of the same font).
+_Glyph _dilate(_Glyph g, int n) {
+  final w = g.w + n;
+  final a = Uint8List(w * g.h);
+  for (var y = 0; y < g.h; y++) {
+    for (var x = 0; x < w; x++) {
+      var m = 0;
+      for (var k = 0; k <= n; k++) {
+        final sx = x - k;
+        if (sx >= 0 && sx < g.w) m = math.max(m, g.alpha[y * g.w + sx]);
+      }
+      a[y * w + x] = m;
+    }
+  }
+  return _Glyph(w, g.h, a);
+}
+
+/// Thinner strokes: each pixel takes the weakest of itself and its side neighbours.
+_Glyph _erode(_Glyph g) {
+  final a = Uint8List(g.w * g.h);
+  for (var y = 0; y < g.h; y++) {
+    for (var x = 0; x < g.w; x++) {
+      var m = g.alpha[y * g.w + x];
+      if (x > 0) m = math.min(m, g.alpha[y * g.w + x - 1]);
+      if (x + 1 < g.w) m = math.min(m, g.alpha[y * g.w + x + 1]);
+      a[y * g.w + x] = m;
+    }
+  }
+  return _Glyph(g.w, g.h, a);
+}
+
+/// Brings a borrowed letter to the stroke weight of the line it goes into.
+_Glyph _matchWeight(_Glyph g, double target) {
+  if (target <= 0) return g;
+  final s = g.stroke;
+  if (s <= 0) return g;
+  final d = target - s;
+  if (d >= .8) return _dilate(g, d.round().clamp(1, 6));
+  if (d <= -.8 && s > 2) return _erode(g);
+  return g;
 }
 
 /// A character drawn with a system font, sized to the line's capitals and
@@ -272,44 +402,33 @@ Future<_Glyph> _render(String ch, GlyphLine line, bool bold, bool serif) async {
   return _Glyph(tw, bandH, t);
 }
 
-/// Underline under the line: (top row, bottom row, left x, right x), or null.
-(int, int, double, double)? findUnderline(PageRaster r, GlyphLine line) {
-  final x0 = line.box.left.floor().clamp(0, r.w - 1), x1 = line.box.right.ceil().clamp(1, r.w);
-  final width = x1 - x0;
-  if (width < 10) return null;
-  final ys = (line.baseline - line.em * .05).floor(), ye = (line.baseline + line.em * .55).ceil();
-  final rows = <int>[];
-  var left = x1.toDouble(), right = x0.toDouble();
-  for (var y = math.max(0, ys); y < math.min(r.h, ye); y++) {
-    var run = 0, best = 0, bestEnd = 0;
-    for (var x = x0; x < x1; x++) {
-      final i = (y * r.w + x) * 4;
-      final (pr, pg, pb) = r.paperAt(x, y);
-      if (_lum(r.px, i) < pr * .3 + pg * .59 + pb * .11 - 60) {
-        run++;
-        if (run > best) {
-          best = run;
-          bestEnd = x;
-        }
-      } else {
-        run = 0;
-      }
-    }
-    if (best > width * .5) {
-      rows.add(y);
-      left = math.min(left, (bestEnd - best + 1).toDouble());
-      right = math.max(right, bestEnd + 1.0);
-    }
+/// The line's underline (as found when the page was read, or looked up now).
+Underline? findUnderline(PageRaster r, GlyphLine line) => line.under ?? detectUnderline(r, line.box);
+
+const _descenders = 'gjpqyQ,;()[]{}|/@_';
+
+/// Stroke weight of [line]: the median over a few of its own letters.
+double lineStroke(PageRaster r, GlyphLine line, double inkLum) {
+  if (line.stroke != null) return line.stroke!;
+  final s = <double>[];
+  for (var i = 0; i < line.text.length && i < line.chars.length && s.length < 8; i++) {
+    final c = line.chars[i];
+    if (c == null || !'nmuhoadbpqcexrIilTHN'.contains(line.text[i])) continue;
+    final v = _cut(r, c, line.band, inkLum, skip: line.under).stroke;
+    if (v > 0) s.add(v);
   }
-  if (rows.isEmpty) return null;
-  return (rows.first, rows.last, left, right);
+  if (s.isEmpty) return line.stroke = 0;
+  s.sort();
+  return line.stroke = s[s.length ~/ 2];
 }
 
 /// Rewrites [line] as [newText] in the page's own lettering: the unchanged
 /// start stays as it is, every other letter is cut from the same line (or
 /// another line of the same size), so the font, size, weight and colour match.
-/// Letters that appear nowhere on the page are drawn with a close system font.
-/// One undo step. Returns the new letter boxes and line box.
+/// Borrowed letters are scaled to the line's size, set on its baseline and
+/// brought to its stroke weight. Letters that appear nowhere on the page are
+/// drawn with a close system font. One undo step. Returns the new letter boxes
+/// and line box.
 Future<(List<Rect?>, Rect)> rewriteLine(
   PageRaster r,
   GlyphLine line,
@@ -334,25 +453,27 @@ Future<(List<Rect?>, Rect)> rewriteLine(
   final band = line.band;
   final inkLum = (ink.r * 255) * .3 + (ink.g * 255) * .59 + (ink.b * 255) * .11;
   final under = findUnderline(r, line);
+  final targetStroke = lineStroke(r, line, inkLum);
+  final baselineInBand = line.baseline - band.$1.floor();
 
   // cut / borrow / render the glyphs first (rendering is async)
   final cache = <String, _Glyph>{};
   final targetH = band.$2 - band.$1;
   Future<_Glyph> glyphFor(String ch, int oldIndex) async {
     if (oldIndex >= 0 && oldIndex < line.chars.length && line.chars[oldIndex] != null && old[oldIndex] == ch) {
-      return _cut(r, line.chars[oldIndex]!, band, inkLum);
+      return _cut(r, line.chars[oldIndex]!, band, inkLum, skip: under);
     }
     final hit = cache[ch];
     if (hit != null) return hit;
     _Glyph? g;
     for (var i = 0; i < old.length && i < line.chars.length; i++) {
       if (old[i] == ch && line.chars[i] != null) {
-        g = _cut(r, line.chars[i]!, band, inkLum);
+        g = _cut(r, line.chars[i]!, band, inkLum, skip: under);
         break;
       }
     }
     if (g == null) {
-      // borrow the letter from the line whose size is closest (scaled to fit)
+      // borrow the letter from the line closest in size and weight (scaled to fit)
       GlyphLine? best;
       var bestI = -1;
       var bestD = double.infinity;
@@ -362,7 +483,9 @@ Future<(List<Rect?>, Rect)> rewriteLine(
         if (k < .6 || k > 1.7) continue;
         final i = other.text.indexOf(ch);
         if (i < 0 || i >= other.chars.length || other.chars[i] == null) continue;
-        final d = (math.log(k)).abs();
+        final ts = targetStroke > 0 ? targetStroke : 1;
+        final os = lineStroke(r, other, inkLum) * k;
+        final d = (math.log(k)).abs() + (os > 0 ? (math.log(os / ts)).abs() * .8 : .5);
         if (d < bestD) {
           bestD = d;
           best = other;
@@ -370,11 +493,11 @@ Future<(List<Rect?>, Rect)> rewriteLine(
         }
       }
       if (best != null) {
-        final src = _cut(r, best.chars[bestI]!, best.band, inkLum);
-        g = _scale(src, targetH / (best.band.$2 - best.band.$1));
+        final src = _cut(r, best.chars[bestI]!, best.band, inkLum, skip: best.under);
+        g = _matchWeight(_scale(src, targetH / (best.band.$2 - best.band.$1)), targetStroke);
       }
     }
-    g ??= await _render(ch, line, bold, serif);
+    g ??= _matchWeight(await _render(ch, line, bold, serif), targetStroke);
     return cache[ch] = g;
   }
 
@@ -385,7 +508,7 @@ Future<(List<Rect?>, Rect)> rewriteLine(
     }
     return s;
   }();
-  final placed = <(int, _Glyph)>[]; // x, glyph
+  final placed = <(int, int, _Glyph)>[]; // x, y, glyph
   final newChars = List<Rect?>.filled(newText.length, null);
   for (var i = 0; i < p && i < line.chars.length; i++) {
     newChars[i] = line.chars[i];
@@ -405,6 +528,7 @@ Future<(List<Rect?>, Rect)> rewriteLine(
     // eraseInk grows its rect by 2 px and the ink by 1 px: stay clear of the kept letters
     eraseLeft = lastRight + 3;
   }
+  var lastGlyphRight = cursor;
   for (var i = p; i < newText.length; i++) {
     final ch = newText[i];
     if (ch == ' ') {
@@ -414,30 +538,43 @@ Future<(List<Rect?>, Rect)> rewriteLine(
     final fromEnd = newText.length - i;
     final oldIndex = fromEnd <= suffixStart ? old.length - fromEnd : -1;
     final g = await glyphFor(ch, oldIndex);
-    placed.add((cursor.round() - 1, g));
-    newChars[i] = _inkBox(g, cursor.round() - 1, band.$1.floor());
+    // sit the letter on the baseline (letters without a descender)
+    var dy = 0;
+    if (!_descenders.contains(ch)) {
+      final (_, bottom) = g.rows;
+      if (bottom >= 0) dy = (baselineInBand - (bottom + 1)).round().clamp(-(g.h ~/ 3), g.h ~/ 3);
+    }
+    final x = cursor.round() - 1, y = band.$1.floor() + dy;
+    placed.add((x, y, g));
+    newChars[i] = _inkBox(g, x, y);
+    lastGlyphRight = newChars[i]!.right;
     cursor += g.w - 2 + line.tracking;
   }
-  final newRight = cursor - line.tracking;
 
   final area = Rect.fromLTRB(
     math.min(eraseLeft, line.box.left),
-    math.min(band.$1, line.box.top) - 2,
-    math.max(line.box.right, newRight) + 4,
-    math.max(band.$2, under == null ? line.box.bottom : under.$2 + 2.0) + 2,
+    math.min(band.$1, line.box.top) - 4,
+    math.max(line.box.right, cursor) + 6,
+    math.max(band.$2, under == null ? line.box.bottom : under.bottom + 2.0) + 4,
   );
   r.group(area, () {
     // clear the changed part (and its piece of underline)
     r.eraseInk(Rect.fromLTRB(eraseLeft, math.min(band.$1, line.box.top), line.box.right + 2,
-        math.max(band.$2, under == null ? line.box.bottom : under.$2 + 1.0)));
-    for (final (x, g) in placed) {
-      r.blendAlpha(x, band.$1.floor(), g.w, g.h, g.alpha, ink);
+        math.max(band.$2, under == null ? line.box.bottom : under.bottom + 1.0)));
+    for (final (x, y, g) in placed) {
+      r.blendAlpha(x, y, g.w, g.h, g.alpha, ink);
     }
     if (under != null && newText.trim().isNotEmpty) {
-      final right = newRight + (under.$4 - line.box.right).clamp(0, line.em);
-      final uw = (right - under.$3).round();
-      final uh = under.$2 - under.$1 + 1;
-      if (uw > 0) r.blendAlpha(under.$3.round(), under.$1, uw, uh, Uint8List(uw * uh)..fillRange(0, uw * uh, 255), ink);
+      // the rule runs as far past the last letter as it did before
+      var oldLast = line.box.left;
+      for (final c in line.chars) {
+        if (c != null) oldLast = math.max(oldLast, c.right);
+      }
+      final overhang = (under.right - oldLast).clamp(0.0, line.em);
+      final right = (placed.isEmpty ? oldLast : lastGlyphRight) + overhang;
+      final uw = (right - under.left).round();
+      final uh = under.bottom - under.top + 1;
+      if (uw > 0) r.blendAlpha(under.left.round(), under.top, uw, uh, Uint8List(uw * uh)..fillRange(0, uw * uh, 255), ink);
     }
   });
   Rect? box;

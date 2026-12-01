@@ -1,0 +1,86 @@
+{
+ "lines": [
+  {
+   "text": "Income",
+   "box": [
+    117,
+    77,
+    269,
+    120
+   ]
+  },
+  {
+   "text": "My monthly salary is high, and gross",
+   "box": [
+    117,
+    171,
+    688,
+    211
+   ]
+  },
+  {
+   "text": "Total Amount",
+   "box": [
+    117,
+    265,
+    394,
+    303
+   ]
+  },
+  {
+   "text": "Rental Income",
+   "box": [
+    117,
+    361,
+    346,
+    393
+   ]
+  }
+ ],
+ "cases": [
+  {
+   "line": 0,
+   "text": "Monthly Income",
+   "truth": "truth_0.png",
+   "crop": [
+    100,
+    63,
+    820,
+    135
+   ]
+  },
+  {
+   "line": 2,
+   "text": "Total Amounts",
+   "truth": "truth_1.png",
+   "crop": [
+    100,
+    253,
+    820,
+    315
+   ]
+  },
+  {
+   "line": 0,
+   "text": "Incomes",
+   "truth": "truth_2.png",
+   "crop": [
+    100,
+    65,
+    820,
+    132
+   ]
+  },
+  {
+   "line": 3,
+   "text": "Rental Incomes",
+   "truth": "truth_3.png",
+   "crop": [
+    100,
+    349,
+    820,
+    405
+   ]
+  }
+ ]
+}
