@@ -83,15 +83,15 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
   // ------------------------------------------------------------ actions
 
   Future<void> _handwriting() async {
-    final n = await runEdit('Removing handwriting…', (r) async => r.removeHandwriting());
+    final n = await runEdit('Removing handwriting', (r) async => r.removeHandwriting());
     if (!mounted) return;
-    toast(context, (n ?? 0) > 0 ? 'Handwriting erased' : 'No handwriting found on this page');
+    editorToast((n ?? 0) > 0 ? 'Handwriting erased' : 'No handwriting found on this page');
     setState(() => _tool = EraseTool.pen);
   }
 
   Future<void> _penStroke(List<Offset> pts) async {
     final radius = math.max(1.0, _penSize / 2 * _k);
-    await runEdit('Erasing…', (r) async {
+    await runEdit('Erasing', quiet: true, (r) async {
       final (rect, mask) = PageRaster.brushMask(pts, radius);
       r.fillPaper(rect, mask: mask);
       return 1;
@@ -105,20 +105,28 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
         final radius = math.max(1.0, _magicSize / 2 * _k);
         final strokes = [..._strokes];
         setState(_strokes.clear);
-        await runEdit('AI is removing content…', (r) async {
+        Rect? area;
+        for (final st in strokes) {
+          for (final q in st) {
+            final d = Rect.fromCircle(center: q, radius: radius);
+            area = area == null ? d : area.expandToInclude(d);
+          }
+        }
+        await runEdit('AI is removing content', target: area, (r) async {
           for (final s in strokes) {
             final (rect, mask) = PageRaster.brushMask(s, radius);
             r.eraseInk(rect, mask: mask, threshold: 16);
           }
           return strokes.length;
         });
+        if (mounted) editorToast('Processing complete');
       case EraseTool.rect:
       case EraseTool.text:
         final b = _box;
         if (b == null) return;
         setState(() => _box = null);
         final text = _tool == EraseTool.text;
-        await runEdit(text ? 'Removing text…' : 'Removing content…', (r) async {
+        await runEdit(text ? 'Removing text' : 'Removing content', target: b, (r) async {
           if (text) {
             r.eraseInk(b, threshold: 26);
           } else {
@@ -127,6 +135,7 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
           }
           return 1;
         });
+        if (mounted) editorToast('Processing complete');
         if (text) {
           _textBoxMoved = false;
           _defaultTextBox();
@@ -277,6 +286,7 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
                       final area = Size(c.maxWidth - 24, c.maxHeight - 8);
                       _fit = fitRect(area).shift(const Offset(12, 4));
                       return Stack(
+                        fit: StackFit.expand,
                         clipBehavior: Clip.hardEdge,
                         children: [
                           if (image != null)
@@ -286,6 +296,7 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
                                   radius: (_tool == EraseTool.pen ? _penSize : _magicSize) / 2,
                                   k: 1 / _k,
                                   magic: _tool == EraseTool.magic,
+                                  accent: scheme.primary,
                                   box: _box,
                                 )),
                           Positioned.fill(
@@ -307,7 +318,7 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
                                     labelStyle: TextStyle(color: scheme.onInverseSurface)),
                               ),
                             ),
-                          busyCard(),
+                          ...busyLayers(_fit),
                         ],
                       );
                     }),
@@ -422,7 +433,9 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
 }
 
 class _EraseOverlay extends CustomPainter {
-  _EraseOverlay({required this.strokes, required this.radius, required this.k, required this.magic, this.box});
+  _EraseOverlay(
+      {required this.strokes, required this.radius, required this.k, required this.magic, required this.accent, this.box});
+  final Color accent;
   final List<List<Offset>> strokes;
   final double radius; // screen px
   final double k; // raster px -> screen px
@@ -432,7 +445,7 @@ class _EraseOverlay extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = magic ? const Color(0x8819BC7A) : const Color(0xCCFFFFFF)
+      ..color = magic ? accent.withValues(alpha: .5) : const Color(0xCCFFFFFF)
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
@@ -449,11 +462,11 @@ class _EraseOverlay extends CustomPainter {
     final b = box;
     if (b != null) {
       final r = Rect.fromLTRB(b.left * k, b.top * k, b.right * k, b.bottom * k);
-      canvas.drawRect(r, Paint()..color = const Color(0x2219BC7A));
+      canvas.drawRect(r, Paint()..color = accent.withValues(alpha: .13));
       canvas.drawRect(
           r,
           Paint()
-            ..color = const Color(0xFF19BC7A)
+            ..color = accent
             ..style = PaintingStyle.stroke
             ..strokeWidth = 1.6);
     }

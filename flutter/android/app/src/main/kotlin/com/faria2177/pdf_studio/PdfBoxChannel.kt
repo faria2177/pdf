@@ -44,6 +44,7 @@ class PdfBoxChannel(context: Context, messenger: BinaryMessenger) {
                         "protect" -> protect(call)
                         "compress" -> compress(call)
                         "stamp" -> stamp(call)
+                        "crop" -> crop(call)
                         "layout" -> layout(call)
                         "formFields" -> load(call.argument<String>("input")!!, call.argument("password")).use { FormFiller.fields(it) }
                         "fillForm" -> fillForm(call)
@@ -205,6 +206,49 @@ class PdfBoxChannel(context: Context, messenger: BinaryMessenger) {
                 PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
                     cs.drawImage(img, box.lowerLeftX, box.lowerLeftY, box.width, box.height)
                 }
+            }
+            doc.save(File(output))
+        }
+        return mapOf("size" to File(output).length())
+    }
+
+    /**
+     * Crops pages: each box is (left, top, right, bottom) as 0..1 of the page as it
+     * is displayed (rotation applied). Sets the crop box (what viewers show and
+     * print); content outside stays in the file but hidden.
+     */
+    private fun crop(call: MethodCall): Map<String, Any> {
+        val input = call.argument<String>("input")!!
+        val output = call.argument<String>("output")!!
+        val boxes = call.argument<List<Map<String, Any>>>("boxes")!!
+        load(input, call.argument("password")).use { doc ->
+            for (b in boxes) {
+                val index = (b["page"] as Number).toInt()
+                if (index < 0 || index >= doc.numberOfPages) continue
+                val page = doc.getPage(index)
+                val l = (b["l"] as Number).toFloat().coerceIn(0f, 1f)
+                val t = (b["t"] as Number).toFloat().coerceIn(0f, 1f)
+                val r = (b["r"] as Number).toFloat().coerceIn(0f, 1f)
+                val bt = (b["b"] as Number).toFloat().coerceIn(0f, 1f)
+                if (r - l < 0.02f || bt - t < 0.02f) continue
+                val cb = page.cropBox
+                val w = cb.width
+                val h = cb.height
+                // displayed (u, v; v down) -> unrotated page space (x, y; y up)
+                fun map(u: Float, v: Float): Pair<Float, Float> = when (((page.rotation % 360) + 360) % 360) {
+                    90 -> Pair(v * w, u * h)
+                    180 -> Pair((1 - u) * w, v * h)
+                    270 -> Pair((1 - v) * w, (1 - u) * h)
+                    else -> Pair(u * w, (1 - v) * h)
+                }
+                val (x1, y1) = map(l, t)
+                val (x2, y2) = map(r, bt)
+                val rect = com.tom_roush.pdfbox.pdmodel.common.PDRectangle(
+                    cb.lowerLeftX + minOf(x1, x2), cb.lowerLeftY + minOf(y1, y2),
+                    kotlin.math.abs(x2 - x1), kotlin.math.abs(y2 - y1),
+                )
+                page.cropBox = rect
+                page.trimBox = rect
             }
             doc.save(File(output))
         }

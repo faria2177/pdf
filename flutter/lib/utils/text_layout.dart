@@ -5,9 +5,12 @@ import 'package:pdfrx/pdfrx.dart';
 
 /// A run of characters on one visual line, in page points (top-left origin, displayed orientation).
 class TextLine {
-  TextLine(this.text, this.bounds, this.charHeight);
+  TextLine(this.text, this.bounds, this.charHeight, [this.charBoxes = const []]);
   final String text;
   final Rect bounds;
+
+  /// Box of each character of [text] (null for spaces / unknown), page points.
+  final List<Rect?> charBoxes;
 
   /// Median character height — a stand-in for the font size.
   final double charHeight;
@@ -45,15 +48,25 @@ Future<List<TextLine>> readingLines(PdfPage page) async {
   final buf = StringBuffer();
   Rect? box;
   final heights = <double>[];
+  final boxes = <Rect?>[];
 
   void flush() {
-    final t = buf.toString().trimRight();
-    if (t.trim().isNotEmpty && box != null) {
-      lines.add(TextLine(t.trimLeft(), box!, _median(heights)));
+    final raw = buf.toString();
+    if (raw.trim().isNotEmpty && box != null) {
+      var a = 0, b = raw.length;
+      while (a < b && _isSpace(raw[a])) {
+        a++;
+      }
+      while (b > a && _isSpace(raw[b - 1])) {
+        b--;
+      }
+      lines.add(TextLine(raw.substring(a, b), box!, _median(heights),
+          boxes.length == raw.length ? boxes.sublist(a, b) : const []));
     }
     buf.clear();
     box = null;
     heights.clear();
+    boxes.clear();
   }
 
   for (var i = 0; i < text.length; i++) {
@@ -63,13 +76,17 @@ Future<List<TextLine>> readingLines(PdfPage page) async {
       continue;
     }
     buf.write(c);
+    Rect? cr;
     if (!_isSpace(c) && i < rects.length) {
       final r = rects[i].toRect(page: page);
       if (r.width > 0 || r.height > 0) {
         box = box == null ? r : box!.expandToInclude(r);
         heights.add(r.height);
+        cr = r;
       }
     }
+    // keep one entry per UTF-16 unit written, so boxes line up with the text
+    boxes.add(cr);
   }
   flush();
   return lines;

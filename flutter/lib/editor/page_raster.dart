@@ -192,12 +192,45 @@ class PageRaster {
 
   // ------------------------------------------------------------ edits
 
+  bool _grouping = false;
+
+  /// Runs several edits inside [area] as one undo step.
+  void group(Rect area, void Function() body) {
+    final p = _begin(area);
+    _grouping = true;
+    try {
+      body();
+    } finally {
+      _grouping = false;
+    }
+    _commit(p);
+  }
+
+  /// Blends [alpha] (one byte 0..255 per pixel, [aw] wide) in [color] at (x, y).
+  void blendAlpha(int x, int y, int aw, int ah, Uint8List alpha, Color color) {
+    final cr = (color.r * 255).round(), cg = (color.g * 255).round(), cb = (color.b * 255).round();
+    for (var j = 0; j < ah; j++) {
+      final gy = y + j;
+      if (gy < 0 || gy >= h) continue;
+      for (var i = 0; i < aw; i++) {
+        final a = alpha[j * aw + i];
+        if (a == 0) continue;
+        final gx = x + i;
+        if (gx < 0 || gx >= w) continue;
+        final o = (gy * w + gx) * 4;
+        px[o] = (px[o] + (cr - px[o]) * a ~/ 255).clamp(0, 255);
+        px[o + 1] = (px[o + 1] + (cg - px[o + 1]) * a ~/ 255).clamp(0, 255);
+        px[o + 2] = (px[o + 2] + (cb - px[o + 2]) * a ~/ 255).clamp(0, 255);
+      }
+    }
+  }
+
   /// Removes ink (text, lines, marks) inside [r] — optionally only where
   /// [mask] (rect-sized, 1 = brush) is set — and keeps the paper's own tone.
   /// Returns the number of pixels changed.
   int eraseInk(Rect r, {Uint8List? mask, int threshold = 26}) {
-    final p = _begin(r.inflate(2));
-    final rr = p.rect;
+    final rr = _clip(r.inflate(2));
+    final p = _grouping ? null : _begin(r.inflate(2));
     if (rr.width == 0 || rr.height == 0) return 0;
     // ink mask, grown by 1 px so anti-aliased glyph edges go too
     final ink = Uint8List(rr.width * rr.height);
@@ -237,7 +270,7 @@ class PageRaster {
         n++;
       }
     }
-    if (n > 0) {
+    if (n > 0 && p != null) {
       _commit(p);
     }
     return n;
@@ -255,8 +288,8 @@ class PageRaster {
   /// Paints the paper colour over [r] (or the brush [mask] in it) — like
   /// correction fluid, removes everything.
   void fillPaper(Rect r, {Uint8List? mask}) {
-    final p = _begin(r);
-    final rr = p.rect;
+    final rr = _clip(r);
+    final p = _grouping ? null : _begin(r);
     if (rr.width == 0 || rr.height == 0) return;
     for (var y = 0; y < rr.height; y++) {
       for (var x = 0; x < rr.width; x++) {
@@ -269,7 +302,7 @@ class PageRaster {
         px[i + 2] = pb.round();
       }
     }
-    _commit(p);
+    if (p != null) _commit(p);
   }
 
   /// Removes pen handwriting: coloured ink (blue, red, green pens) on the

@@ -16,6 +16,7 @@ import '../widgets/dialogs.dart';
 import '../widgets/result_actions.dart';
 import '../widgets/tool_widgets.dart';
 import 'edit_items.dart';
+import 'crop_pdf_page.dart';
 import 'edit_text_page.dart';
 import 'smart_erase_page.dart';
 import 'signature_creator_page.dart';
@@ -670,13 +671,13 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
           width: 72,
           margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
           decoration: BoxDecoration(
-            color: const Color(0x1A19BC7A),
+            color: scheme.primaryContainer.withValues(alpha: .55),
             borderRadius: BorderRadius.circular(10),
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, color: const Color(0xFF12A56A)),
+              Icon(icon, color: scheme.primary),
               const SizedBox(height: 2),
               Text(label, style: const TextStyle(fontSize: 11), maxLines: 1),
             ],
@@ -974,6 +975,8 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
                                       () => EditTextPage(path: widget.path, name: widget.name)),
                                   _launcher('Smart Erase', Icons.auto_fix_high_outlined, scheme,
                                       () => SmartErasePage(path: widget.path, name: widget.name)),
+                                  _launcher('Crop', Icons.crop, scheme,
+                                      () => CropPdfPage(path: widget.path, name: widget.name)),
                                   const VerticalDivider(width: 10, indent: 12, endIndent: 12),
                                 ],
                                 for (final t in _tools)

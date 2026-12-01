@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -87,6 +88,26 @@ class PdfBoxService {
         'password': password,
         'stamps': [
           for (final e in stamps.entries) {'page': e.key, 'path': e.value},
+        ],
+      });
+    } on PlatformException catch (e) {
+      throw Exception(_message(e));
+    }
+    return _readAndDelete(out);
+  }
+
+  /// Crops pages. [boxes] maps 0-based page index -> rect as 0..1 of the page
+  /// as displayed (left, top, right, bottom).
+  static Future<Uint8List> crop({required String input, required Map<int, ui.Rect> boxes, String? password}) async {
+    final out = await _tempOut('cropped');
+    try {
+      await _channel.invokeMethod<Map>('crop', {
+        'input': input,
+        'output': out,
+        'password': password,
+        'boxes': [
+          for (final e in boxes.entries)
+            {'page': e.key, 'l': e.value.left, 't': e.value.top, 'r': e.value.right, 'b': e.value.bottom},
         ],
       });
     } on PlatformException catch (e) {

@@ -11,6 +11,7 @@ import '../widgets/dialogs.dart';
 import '../widgets/organize_dialogs.dart';
 import '../widgets/share_small.dart';
 
+import '../editor/crop_pdf_page.dart';
 import '../editor/edit_text_page.dart';
 import '../editor/pdf_editor_page.dart';
 import '../editor/smart_erase_page.dart';
@@ -489,6 +490,7 @@ class _HomePageState extends State<HomePage> {
           _Tool(Icons.edit_document, 'Edit PDF', '', () => go((p, n) => PdfEditorPage(path: p, name: n))),
           _Tool(Icons.text_snippet_outlined, 'Edit Text', '', () => go((p, n) => EditTextPage(path: p, name: n))),
           _Tool(Icons.auto_fix_high_outlined, 'Smart Erase', '', () => go((p, n) => SmartErasePage(path: p, name: n))),
+          _Tool(Icons.crop, 'Crop pages', '', () => go((p, n) => CropPdfPage(path: p, name: n))),
           _Tool(Icons.draw_outlined, 'Sign PDF', '',
               () => go((p, n) => PdfEditorPage(path: p, name: n, mode: EditorMode.sign))),
           _Tool(Icons.format_color_fill, 'Redact PDF', '', () => go((p, n) => RedactPage(path: p, name: n))),

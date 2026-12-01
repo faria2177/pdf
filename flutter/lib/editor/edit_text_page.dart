@@ -11,13 +11,14 @@ import 'package:share_plus/share_plus.dart';
 import '../services/ocr_service.dart';
 import '../utils/text_layout.dart';
 import '../widgets/dialogs.dart';
+import 'glyph_text.dart';
 import 'page_raster.dart';
 import 'raster_edit_base.dart';
 import 'text_polish.dart';
 
 /// One line of text on the page picture (pixels).
 class _Line {
-  _Line(this.box, this.text, this.fontPx);
+  _Line(this.box, this.text, this.fontPx, [this.chars = const []]);
   Rect box;
   String text;
   double fontPx;
@@ -25,7 +26,12 @@ class _Line {
   bool bold = false;
   bool removed = false;
 
-  _Line copy() => _Line(box, text, fontPx)
+  /// Box of every character (pixels), when known: lets edits reuse the page's own letters.
+  List<Rect?> chars;
+
+  GlyphLine get glyphs => GlyphLine(box, text, chars);
+
+  _Line copy() => _Line(box, text, fontPx, [...chars])
     ..color = color
     ..bold = bold
     ..removed = removed;
@@ -77,7 +83,11 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
       if (l.text.trim().isEmpty) continue;
       final b = Rect.fromLTRB(l.bounds.left * s, l.bounds.top * s, l.bounds.right * s, l.bounds.bottom * s);
       final pad = b.height * .12;
-      found.add(_Line(b.inflate(pad), l.text.trim(), math.max(6, l.charHeight * s * 1.25)));
+      final chars = [
+        for (final c in l.charBoxes)
+          c == null ? null : Rect.fromLTRB(c.left * s, c.top * s, c.right * s, c.bottom * s),
+      ];
+      found.add(_Line(b.inflate(pad), l.text, math.max(6, l.charHeight * s * 1.25), chars));
     }
     if (found.isEmpty) {
       _scanned.add(index);
@@ -87,6 +97,8 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
       final (c, bold) = r.inkStyle(l.box);
       l.color = c;
       l.bold = bold;
+      // scans: find each letter from the gaps between ink columns
+      if (l.chars.length != l.text.length) l.chars = segmentLine(r, l.box, l.text);
     }
     _lines[index] = found;
     if (found.isEmpty && mounted) toast(context, 'No text found on this page');
@@ -188,6 +200,7 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
       final (c, bold) = r.inkStyle(l.box);
       l.color = c;
       l.bold = bold;
+      l.chars = segmentLine(r, l.box, l.text);
     }
     if (!mounted) return;
     setState(() {
@@ -207,7 +220,7 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
   void _copy() {
     final t = _selectedText;
     Clipboard.setData(ClipboardData(text: t));
-    toast(context, 'Copied');
+    editorToast('Copied', check: true);
     setState(() {
       _copied = t;
       _sel.clear();
@@ -234,48 +247,75 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
       _pageLines[i].removed = true;
     }
     final after = _snapshot();
+    Rect? area;
+    for (final i in idx) {
+      area = area == null ? _pageLines[i].box : area.expandToInclude(_pageLines[i].box);
+    }
     _sel.clear();
-    await runEdit('Processing…', (r) async {
-      for (final i in idx) {
-        final l = _pageLines[i];
-        r.eraseInk(l.box);
-      }
+    await runEdit('AI is processing', (r) async {
+      final all = Rect.fromLTRB(area!.left - 4, area.top - 4, area.right + 4, area.bottom + area.height * .3);
+      r.group(all, () {
+        for (final i in idx) {
+          final l = _pageLines[i];
+          final u = findUnderline(r, l.glyphs);
+          r.eraseInk(u == null ? l.box : l.box.expandToInclude(Rect.fromLTRB(u.$3, u.$1.toDouble(), u.$4, u.$2 + 1.0)));
+        }
+      });
       return idx.length;
-    }, undo: () => _restore(pg, before), redo: () => _restore(pg, after));
-    if (mounted) toast(context, 'Processing complete');
+    }, undo: () => _restore(pg, before), redo: () => _restore(pg, after), target: area);
+    if (mounted) editorToast('Processing complete');
   }
 
   Future<void> _replace(int i, String text) async {
     final l = _pageLines[i];
-    if (text.trim() == l.text.trim()) return;
+    final newText = text.trim();
+    if (newText == l.text.trim()) return;
     final pg = page;
     final before = _snapshot();
     final ink = l.color ?? const Color(0xFF111111);
-    // match the original line's width with the chosen font
-    var font = l.fontPx;
-    final measured = PageRaster.textWidth(l.text, font, bold: l.bold);
-    if (measured > 0 && l.text.length > 3) {
-      final target = l.box.width - l.box.height * .2;
-      font *= (target / measured).clamp(.75, 1.35);
-    }
-    await runEdit('Processing…', (r) async {
-      r.eraseInk(l.box);
-      if (text.trim().isNotEmpty) {
+    await runEdit('AI is processing', (r) async {
+      if (newText.isEmpty) {
+        final u = findUnderline(r, l.glyphs);
+        r.eraseInk(u == null ? l.box : l.box.expandToInclude(Rect.fromLTRB(u.$3, u.$1.toDouble(), u.$4, u.$2 + 1.0)));
+      } else if (l.chars.length == l.text.length && l.chars.any((c) => c != null)) {
+        // the page's own letters: same font, size, weight and colour
+        final (chars, box) = await rewriteLine(
+          r,
+          l.glyphs,
+          newText,
+          [for (final o in _pageLines) if (!o.removed && o != l) o.glyphs],
+          ink: ink,
+          bold: l.bold,
+        );
+        l.chars = chars;
+        l.box = box;
+      } else {
+        // no letter positions known: draw it in a close system font, sized to the old line
+        var font = l.fontPx;
+        final measured = PageRaster.textWidth(l.text, font, bold: l.bold);
+        if (measured > 0 && l.text.length > 3) {
+          final target = l.box.width - l.box.height * .2;
+          font *= (target / measured).clamp(.75, 1.35);
+        }
+        r.eraseInk(l.box);
         final box = Rect.fromLTWH(l.box.left + l.box.height * .1, l.box.top, l.box.width, l.box.height);
-        await r.drawText(box, text.trim(), color: ink, fontPx: font, bold: l.bold);
+        await r.drawText(box, newText, color: ink, fontPx: font, bold: l.bold);
+        l.fontPx = font;
       }
-      l.text = text.trim();
-      l.removed = text.trim().isEmpty;
-      l.fontPx = font;
+      l.text = newText;
+      l.removed = newText.isEmpty;
       return 1;
-    }, undo: () => _restore(pg, before), redo: () {});
+    }, undo: () => _restore(pg, before), redo: () {}, target: l.box);
     // keep redo exact: record the after-state now
     final after = _snapshot();
     if (undoStack.isNotEmpty) {
       final a = undoStack.removeLast();
       undoStack.add(RasterAction(a.page, a.steps, undo: a.undo, redo: () => _restore(pg, after)));
     }
-    if (mounted) setState(() => _sel.clear());
+    if (mounted) {
+      setState(() => _sel.clear());
+      editorToast('Processing complete');
+    }
   }
 
   Future<void> _editText({String? suggestion, String title = 'Edit Text'}) async {
@@ -400,6 +440,7 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
                       selBox = selBox == null ? toScreen(l.box) : selBox.expandToInclude(toScreen(l.box));
                     }
                     return Stack(
+                      fit: StackFit.expand,
                       clipBehavior: Clip.hardEdge,
                       children: [
                         Positioned.fill(
@@ -420,13 +461,14 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
                                   )),
                             ]),
                           ),
-                        if (selBox != null && busy == null) _menu(selBox, c.biggest),
-                        busyCard(),
+                        if (selBox != null && busy == null) _menu(selBox, c.biggest, scheme),
+                        if (_copied != null && busy == null)
+                          Positioned(left: 12, right: 12, bottom: 10, child: _copiedChip(scheme)),
+                        ...busyLayers(fit),
                       ],
                     );
                   }),
                 ),
-                if (_copied != null) _copiedChip(scheme),
                 Material(
                   color: scheme.surface,
                   child: SafeArea(top: false, child: Center(child: pager())),
@@ -436,22 +478,26 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
     ));
   }
 
-  Widget _menu(Rect sel, Size area) {
-    const menuH = 104.0, menuW = 300.0;
-    final above = sel.top - menuH - 8 > 0;
-    final top = above ? sel.top - menuH - 8 : math.min(sel.bottom + 8, area.height - menuH);
-    final left = (sel.center.dx - menuW / 2).clamp(4.0, math.max(4.0, area.width - menuW - 4)).toDouble();
+  /// Vertical menu under (or over) the selected line, like a text-selection toolbar.
+  Widget _menu(Rect sel, Size area, ColorScheme scheme) {
+    const menuW = 172.0, menuH = 262.0;
+    final below = sel.bottom + 10 + menuH < area.height;
+    final top = below ? sel.bottom + 10 : math.max(4.0, sel.top - menuH - 10);
+    final left = (sel.left + 8).clamp(4.0, math.max(4.0, area.width - menuW - 4)).toDouble();
     final one = _sel.length == 1;
     final all = _sel.length == _pageLines.where((l) => !l.removed).length;
-    Widget item(String label, VoidCallback? onTap, {IconData? icon}) => InkWell(
+    final fg = scheme.onInverseSurface;
+    final accent = scheme.inversePrimary;
+    Widget item(IconData icon, String label, VoidCallback? onTap, {bool ai = false}) => InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              if (icon != null) ...[Icon(icon, size: 15, color: const Color(0xFF7CF0B0)), const SizedBox(width: 4)],
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(children: [
+              Icon(icon, size: 19, color: onTap == null ? fg.withValues(alpha: .35) : (ai ? accent : fg)),
+              const SizedBox(width: 12),
               Text(label,
                   style: TextStyle(
-                      color: onTap == null ? Colors.white38 : Colors.white, fontSize: 13, fontWeight: FontWeight.w500)),
+                      color: onTap == null ? fg.withValues(alpha: .35) : fg, fontSize: 14, fontWeight: FontWeight.w500)),
             ]),
           ),
         );
@@ -459,17 +505,26 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
       left: left,
       top: top,
       width: menuW,
-      child: Material(
-        color: const Color(0xFF2B2B2B),
-        elevation: 6,
-        borderRadius: BorderRadius.circular(12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-              item('Copy', _copy),
-              item('Delete', _delete),
-              item(all ? 'Deselect All' : 'Select All', () {
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 180),
+        builder: (context, v, child) => Opacity(
+          opacity: v,
+          child: Transform.translate(offset: Offset(0, (1 - v) * (below ? -8 : 8)), child: child),
+        ),
+        child: Material(
+          color: scheme.inverseSurface,
+          elevation: 8,
+          borderRadius: BorderRadius.circular(12),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const SizedBox(height: 4),
+              item(Icons.copy_outlined, 'Copy', _copy),
+              item(Icons.delete_outline, 'Delete', _delete),
+              item(Icons.select_all, all ? 'Deselect All' : 'Select All', () {
                 setState(() {
                   if (all) {
                     _sel.clear();
@@ -480,35 +535,34 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
                   }
                 });
               }),
-            ]),
-            const Divider(height: 1, color: Colors.white12),
-            Row(children: [
-              Container(
-                margin: const EdgeInsets.only(left: 8),
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                decoration: BoxDecoration(
-                    gradient: const LinearGradient(colors: [Color(0xFF19C37D), Color(0xFF3E8BFF)]),
-                    borderRadius: BorderRadius.circular(4)),
-                child: const Text('AI', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
-              ),
-              Expanded(
-                child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
-                  item('Edit Text', one ? () => _editText() : null),
-                  item('Proofread', one ? _aiProofread : null, icon: Icons.spellcheck),
-                  item('Polish', one ? _aiPolish : null, icon: Icons.auto_awesome),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 2),
+                child: Row(children: [
+                  Icon(Icons.auto_awesome, size: 12, color: fg.withValues(alpha: .5)),
+                  const SizedBox(width: 4),
+                  Text('AI', style: TextStyle(color: fg.withValues(alpha: .5), fontSize: 11)),
+                  const SizedBox(width: 6),
+                  Expanded(child: Divider(color: fg.withValues(alpha: .15), height: 1)),
                 ]),
               ),
-            ]),
-          ],
+              item(Icons.edit_note, 'Edit Text', one ? () => _editText() : null, ai: true),
+              item(Icons.spellcheck, 'AI Proofread', one ? _aiProofread : null, ai: true),
+              item(Icons.auto_fix_high, 'AI Polish', one ? _aiPolish : null, ai: true),
+              const SizedBox(height: 4),
+            ],
+          ),
         ),
       ),
     );
   }
 
   Widget _copiedChip(ColorScheme scheme) => Container(
-        margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-        padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
-        decoration: BoxDecoration(color: scheme.inverseSurface, borderRadius: BorderRadius.circular(24)),
+        padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
+        decoration: BoxDecoration(
+          color: scheme.inverseSurface,
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 10, offset: Offset(0, 3))],
+        ),
         child: Row(
           children: [
             Expanded(
@@ -527,7 +581,7 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
                   await Clipboard.setData(ClipboardData(text: t));
                   if (mounted) {
                     setState(() => _copied = t);
-                    toast(context, 'Copied');
+                    editorToast('Copied', check: true);
                   }
                 }
               },
@@ -555,27 +609,34 @@ class _LinesPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const green = Color(0xFF19BC7A);
     final faint = Paint()
-      ..color = const Color(0x5519BC7A)
+      ..color = accent.withValues(alpha: .28)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1;
-    final fill = Paint()..color = const Color(0x3319BC7A);
-    final border = Paint()
-      ..color = green
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6;
+    final fill = Paint()..color = accent.withValues(alpha: .2);
+    final handle = Paint()..color = accent;
+    Rect? first, last;
     for (var i = 0; i < boxes.length; i++) {
       final b = boxes[i];
       if (b == null) continue;
-      final r = RRect.fromRectAndRadius(
-          Rect.fromLTRB(b.left * k, b.top * k, b.right * k, b.bottom * k), const Radius.circular(2));
+      final r = Rect.fromLTRB(b.left * k, b.top * k, b.right * k, b.bottom * k);
       if (sel.contains(i)) {
-        canvas.drawRRect(r, fill);
-        canvas.drawRRect(r, border);
+        canvas.drawRect(r, fill);
+        first ??= r;
+        last = r;
       } else {
-        canvas.drawRRect(r, faint);
+        canvas.drawRRect(RRect.fromRectAndRadius(r, const Radius.circular(2)), faint);
       }
+    }
+    // selection handles: a stem with a drop at the start (top) and the end (bottom)
+    if (first != null && last != null) {
+      final stem = Paint()
+        ..color = accent
+        ..strokeWidth = 2;
+      canvas.drawLine(first.topLeft, first.bottomLeft, stem);
+      canvas.drawCircle(first.topLeft.translate(0, -4), 4.5, handle);
+      canvas.drawLine(last.topRight, last.bottomRight, stem);
+      canvas.drawCircle(last.bottomRight.translate(0, 4), 4.5, handle);
     }
   }
 
@@ -621,12 +682,12 @@ class _EditSheetState extends State<_EditSheet> {
           Row(children: [
             Text(widget.title, style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(width: 6),
-            const Icon(Icons.auto_awesome, size: 16, color: Color(0xFF19BC7A)),
+            Icon(Icons.auto_awesome, size: 16, color: Theme.of(context).colorScheme.primary),
           ]),
           if (widget.caption)
             Padding(
               padding: const EdgeInsets.only(top: 4, bottom: 10),
-              child: Text('AI matches your text to the original font style, size and colour.',
+              child: Text('AI matches your text to the original font style.',
                   style: Theme.of(context).textTheme.bodySmall),
             )
           else

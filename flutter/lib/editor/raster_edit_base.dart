@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -14,6 +15,7 @@ import '../services/pdfbox_service.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/result_actions.dart';
 import '../widgets/tool_widgets.dart';
+import 'ai_effects.dart';
 import 'page_raster.dart';
 
 /// One step on the shared undo stack: [steps] raster edits on [page], plus any
@@ -34,6 +36,25 @@ abstract class RasterEditState<T extends StatefulWidget> extends PdfToolState<T>
   ui.Image? image;
   bool comparing = false;
   String? busy;
+
+  /// Line/area being changed (page pixels): the processing light sweeps over it.
+  Rect? busyTarget;
+
+  String? _toast;
+  bool _toastCheck = false;
+  Timer? _toastTimer;
+
+  /// "Copied" (centre, with a tick) or "Processing complete" (lower).
+  void editorToast(String text, {bool check = false}) {
+    _toastTimer?.cancel();
+    setState(() {
+      _toast = text;
+      _toastCheck = check;
+    });
+    _toastTimer = Timer(Duration(milliseconds: check ? 1100 : 1600), () {
+      if (mounted) setState(() => _toast = null);
+    });
+  }
   final List<RasterAction> undoStack = [];
   final List<RasterAction> redoStack = [];
   bool saved = true;
@@ -44,6 +65,7 @@ abstract class RasterEditState<T extends StatefulWidget> extends PdfToolState<T>
 
   @override
   void dispose() {
+    _toastTimer?.cancel();
     image?.dispose();
     super.dispose();
   }
@@ -57,7 +79,7 @@ abstract class RasterEditState<T extends StatefulWidget> extends PdfToolState<T>
   Future<void> showPage(int index) async {
     setState(() {
       page = index;
-      busy ??= 'Loading page…';
+      busy ??= 'AI is analyzing';
     });
     try {
       var r = rasters[index];
@@ -91,10 +113,16 @@ abstract class RasterEditState<T extends StatefulWidget> extends PdfToolState<T>
 
   /// Runs [work] with a busy card, then records it as one undo step.
   Future<T2?> runEdit<T2>(String message, Future<T2> Function(PageRaster r) work,
-      {VoidCallback? undo, VoidCallback? redo}) async {
+      {VoidCallback? undo, VoidCallback? redo, Rect? target, bool quiet = false}) async {
     final r = raster;
     if (r == null) return null;
-    setState(() => busy = message);
+    if (!quiet) {
+      setState(() {
+        busy = message;
+        busyTarget = target;
+      });
+    }
+    final started = DateTime.now();
     await Future<void>.delayed(const Duration(milliseconds: 30)); // let the card paint
     try {
       final before = _depth(r);
@@ -105,13 +133,21 @@ abstract class RasterEditState<T extends StatefulWidget> extends PdfToolState<T>
         redoStack.clear();
         saved = false;
       }
+      // let the processing light run at least one full sweep
+      final left = const Duration(milliseconds: 1150) - DateTime.now().difference(started);
+      if (target != null && left > Duration.zero) await Future<void>.delayed(left);
       await refresh();
       return res;
     } catch (e) {
       if (mounted) toast(context, '$e');
       return null;
     } finally {
-      if (mounted) setState(() => busy = null);
+      if (mounted) {
+        setState(() {
+          busy = null;
+          busyTarget = null;
+        });
+      }
     }
   }
 
@@ -234,28 +270,34 @@ abstract class RasterEditState<T extends StatefulWidget> extends PdfToolState<T>
         child: child,
       );
 
-  Widget busyCard() => busy == null
-      ? const SizedBox.shrink()
-      : Positioned.fill(
-          child: ColoredBox(
-            color: Colors.black26,
-            child: Center(
-              child: Card(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.6)),
-                      const SizedBox(width: 14),
-                      Text(busy!),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+  /// Busy and toast layers over the page; [fit] is where the page is drawn.
+  List<Widget> busyLayers(Rect fit) {
+    final out = <Widget>[];
+    final b = busy;
+    final r = raster;
+    if (b != null) {
+      final t = busyTarget;
+      if (t != null && r != null && fit.width > 0) {
+        final k = fit.width / r.w;
+        final screen = Rect.fromLTRB(fit.left + t.left * k, fit.top + t.top * k, fit.left + t.right * k, fit.top + t.bottom * k);
+        out.add(Positioned.fill(child: ProcessingOverlay(target: screen, label: b)));
+      } else {
+        out.add(Positioned.fill(child: AnalyzingOverlay(label: b)));
+      }
+    }
+    final msg = _toast;
+    if (msg != null) {
+      out.add(Positioned.fill(
+        child: IgnorePointer(
+          child: Align(
+            alignment: _toastCheck ? Alignment.center : const Alignment(0, .45),
+            child: EditorToast(text: msg, check: _toastCheck),
           ),
-        );
+        ),
+      ));
+    }
+    return out;
+  }
 
   /// "‹  2/5  ›" page switcher.
   Widget pager() => Row(
