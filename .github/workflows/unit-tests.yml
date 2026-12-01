@@ -39,6 +39,10 @@ jobs:
         env:
           EXACT_DUMP: "1"
         run: flutter test test/exact_convert_test.dart test/page_tools_test.dart test/mrz_test.dart test/auto_title_test.dart test/backup_manifest_test.dart test/page_decor_test.dart test/pptx_writer_test.dart test/image_filters_test.dart test/scan_image_test.dart test/page_raster_test.dart test/update_service_test.dart test/dewarp_test.dart test/expiry_test.dart test/glyph_text_test.dart test/glyph_quality_test.dart --reporter expanded
+      - name: Print Edit Text samples
+        if: always()
+        run: |
+          for f in build/glyph_out/*.png; do [ -f "$f" ] || continue; echo "B64BEGIN $(basename $f)"; base64 -w 0 "$f"; echo; echo "B64END"; done
       - name: Upload Edit Text samples
         if: always()
         uses: actions/upload-artifact@v4

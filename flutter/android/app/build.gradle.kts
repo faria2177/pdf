@@ -86,4 +86,6 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     // OCR (Tesseract 5 + Leptonica), from JitPack.
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
+    // AI eraser (LaMa inpainting); the model itself is downloaded on first use.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 }

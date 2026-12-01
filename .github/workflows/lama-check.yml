@@ -18,6 +18,7 @@ jobs:
       - name: Download model
         run: curl -L --fail -o model.onnx "${{ inputs.url }}" && ls -l model.onnx && sha256sum model.onnx
       - run: python tool/lama/check.py model.onnx
+      - run: python -c "from PIL import Image; im=Image.open('lama_check.png'); im.convert('RGB').save('lama_small.jpg', quality=70)"; echo "B64BEGIN lama"; base64 -w 0 lama_small.jpg; echo; echo B64END
       - uses: actions/upload-artifact@v4
         with:
           name: lama-check

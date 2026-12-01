@@ -236,24 +236,30 @@ class PageRaster {
   /// [mask] (rect-sized, 1 = brush) is set — and keeps the paper's own tone.
   /// Returns the number of pixels changed.
   int eraseInk(Rect r, {Uint8List? mask, int threshold = 26}) {
-    final rr = _clip(r.inflate(2));
     final p = _grouping ? null : _begin(r.inflate(2));
-    if (rr.width == 0 || rr.height == 0) return 0;
-    // ink mask, grown by 1 px so anti-aliased glyph edges go too
-    final ink = Uint8List(rr.width * rr.height);
-    for (var y = 0; y < rr.height; y++) {
-      for (var x = 0; x < rr.width; x++) {
+    final (rr, fill, n) = _inkFill(r, mask, threshold);
+    if (n > 0) _inpaint(rr, fill);
+    if (n > 0 && p != null) _commit(p);
+    return n;
+  }
+
+  /// The pixels [eraseInk] replaces: ink (darker than the paper by more than
+  /// [threshold]) inside [r] / the brush [mask], grown by 1 px so anti-aliased
+  /// edges go too. Returns the area, the mask over it and the pixel count.
+  (_PatchRect, Uint8List, int) _inkFill(Rect r, Uint8List? mask, int threshold) {
+    final rr = _clip(r.inflate(2));
+    final W = rr.width, H = rr.height;
+    final ink = Uint8List(W * H);
+    for (var y = 0; y < H; y++) {
+      for (var x = 0; x < W; x++) {
         if (mask != null && !_maskAt(mask, r, rr, x, y)) continue;
         final gx = rr.left + x, gy = rr.top + y;
         final i = (gy * w + gx) * 4;
         final l = (px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29) >> 8;
         final (pr, pg, pb) = paperAt(gx, gy);
-        final pl = pr * .3 + pg * .59 + pb * .11;
-        if (l < pl - threshold) ink[y * rr.width + x] = 1;
+        if (l < pr * .3 + pg * .59 + pb * .11 - threshold) ink[y * W + x] = 1;
       }
     }
-    // pixels to replace: the ink grown by 1 px (anti-aliased glyph edges go too)
-    final W = rr.width, H = rr.height;
     final fill = Uint8List(W * H);
     var n = 0;
     for (var y = 0; y < H; y++) {
@@ -275,10 +281,128 @@ class PageRaster {
         n++;
       }
     }
-    if (n > 0) _inpaint(rr, fill);
-    if (n > 0 && p != null) {
-      _commit(p);
+    return (rr, fill, n);
+  }
+
+  (_PatchRect, Uint8List, int) _wholeFill(Rect r, Uint8List? mask) {
+    final rr = _clip(r);
+    final fill = Uint8List(rr.width * rr.height);
+    var n = 0;
+    for (var y = 0; y < rr.height; y++) {
+      for (var x = 0; x < rr.width; x++) {
+        if (mask != null && !_maskAt(mask, r, rr, x, y)) continue;
+        fill[y * rr.width + x] = 1;
+        n++;
+      }
     }
+    return (rr, fill, n);
+  }
+
+  /// Erases with the AI model ([model] fills one 512 x 512 tile): the ink in
+  /// [r] / [mask] — or everything there when [whole] — is replaced with what
+  /// the model paints from the surroundings (pictures, patterns, shading).
+  /// The tile is cut around the spot with room for context. One undo step.
+  Future<int> eraseAi(Rect r, Future<Uint8List> Function(Uint8List rgb, Uint8List mask) model,
+      {Uint8List? mask, int threshold = 26, bool whole = false}) async {
+    final (rr, fill, n) = whole ? _wholeFill(r, mask) : _inkFill(r, mask, threshold);
+    if (n == 0) return 0;
+    // bounds of what is filled
+    var bx0 = rr.width, by0 = rr.height, bx1 = -1, by1 = -1;
+    for (var y = 0; y < rr.height; y++) {
+      for (var x = 0; x < rr.width; x++) {
+        if (fill[y * rr.width + x] == 0) continue;
+        bx0 = math.min(bx0, x);
+        bx1 = math.max(bx1, x);
+        by0 = math.min(by0, y);
+        by1 = math.max(by1, y);
+      }
+    }
+    bx0 += rr.left;
+    bx1 += rr.left;
+    by0 += rr.top;
+    by1 += rr.top;
+    // a tile around it, about twice its size (context for the model)
+    final side = math.max(192, (math.max(bx1 - bx0, by1 - by0) * 2.2).round());
+    final cw = math.min(side, w), ch = math.min(side, h);
+    final cx0 = ((bx0 + bx1) ~/ 2 - cw ~/ 2).clamp(0, w - cw), cy0 = ((by0 + by1) ~/ 2 - ch ~/ 2).clamp(0, h - ch);
+    const t = 512;
+    final rgb = Uint8List(t * t * 3);
+    for (var y = 0; y < t; y++) {
+      final sy = ((y + .5) * ch / t - .5).clamp(0.0, ch - 1.0);
+      final y0 = sy.floor(), y1 = math.min(ch - 1, y0 + 1);
+      final fy = sy - y0;
+      for (var x = 0; x < t; x++) {
+        final sx = ((x + .5) * cw / t - .5).clamp(0.0, cw - 1.0);
+        final x0 = sx.floor(), x1 = math.min(cw - 1, x0 + 1);
+        final fx = sx - x0;
+        for (var c = 0; c < 3; c++) {
+          double v(int xx, int yy) => px[((cy0 + yy) * w + cx0 + xx) * 4 + c].toDouble();
+          final val = (v(x0, y0) * (1 - fx) + v(x1, y0) * fx) * (1 - fy) + (v(x0, y1) * (1 - fx) + v(x1, y1) * fx) * fy;
+          rgb[(y * t + x) * 3 + c] = val.round();
+        }
+      }
+    }
+    // mask on the tile: any filled pixel marks its tile pixel, then grown 3 px
+    final m0 = Uint8List(t * t);
+    for (var y = 0; y < rr.height; y++) {
+      for (var x = 0; x < rr.width; x++) {
+        if (fill[y * rr.width + x] == 0) continue;
+        final gx = rr.left + x - cx0, gy = rr.top + y - cy0;
+        if (gx < 0 || gy < 0 || gx >= cw || gy >= ch) continue;
+        m0[(gy * t ~/ ch) * t + gx * t ~/ cw] = 1;
+      }
+    }
+    final m = Uint8List(t * t);
+    for (var y = 0; y < t; y++) {
+      for (var x = 0; x < t; x++) {
+        var on = false;
+        for (var dy = -3; dy <= 3 && !on; dy++) {
+          final yy = y + dy;
+          if (yy < 0 || yy >= t) continue;
+          for (var dx = -3; dx <= 3; dx++) {
+            final xx = x + dx;
+            if (xx >= 0 && xx < t && m0[yy * t + xx] == 1) {
+              on = true;
+              break;
+            }
+          }
+        }
+        if (on) m[y * t + x] = 1;
+      }
+    }
+    final out = await model(rgb, m);
+    final p = _grouping ? null : _begin(Rect.fromLTWH(cx0.toDouble(), cy0.toDouble(), cw.toDouble(), ch.toDouble()));
+    // paint the filled pixels (grown 1 px) from the model's tile
+    for (var y = 0; y < rr.height; y++) {
+      for (var x = 0; x < rr.width; x++) {
+        var on = false;
+        for (var dy = -1; dy <= 1 && !on; dy++) {
+          for (var dx = -1; dx <= 1; dx++) {
+            final xx = x + dx, yy = y + dy;
+            if (xx >= 0 && yy >= 0 && xx < rr.width && yy < rr.height && fill[yy * rr.width + xx] == 1) {
+              on = true;
+              break;
+            }
+          }
+        }
+        if (!on) continue;
+        final gx = rr.left + x, gy = rr.top + y;
+        final lx = gx - cx0, ly = gy - cy0;
+        if (lx < 0 || ly < 0 || lx >= cw || ly >= ch) continue;
+        final u = ((lx + .5) * t / cw - .5).clamp(0.0, t - 1.0), v = ((ly + .5) * t / ch - .5).clamp(0.0, t - 1.0);
+        final u0 = u.floor(), v0 = v.floor(), u1 = math.min(t - 1, u0 + 1), v1 = math.min(t - 1, v0 + 1);
+        final fu = u - u0, fv = v - v0;
+        final i = (gy * w + gx) * 4;
+        // the rim pixel (not filled itself) is blended half-way, so no seam shows
+        final rim = fill[y * rr.width + x] == 0;
+        for (var c = 0; c < 3; c++) {
+          double o(int a, int b) => out[(b * t + a) * 3 + c].toDouble();
+          final val = (o(u0, v0) * (1 - fu) + o(u1, v0) * fu) * (1 - fv) + (o(u0, v1) * (1 - fu) + o(u1, v1) * fu) * fv;
+          px[i + c] = (rim ? (px[i + c] + val) / 2 : val).round().clamp(0, 255);
+        }
+      }
+    }
+    if (p != null) _commit(p);
     return n;
   }
 
