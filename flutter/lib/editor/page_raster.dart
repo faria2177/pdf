@@ -284,6 +284,40 @@ class PageRaster {
     return (rr, fill, n);
   }
 
+  /// True when the pixels just around [fill] are one even colour.
+  bool _flatAround(_PatchRect rr, Uint8List fill) {
+    final W = rr.width, H = rr.height;
+    double s0 = 0, s1 = 0, s2 = 0, q0 = 0, q1 = 0, q2 = 0;
+    var n = 0;
+    for (var y = 0; y < H; y++) {
+      for (var x = 0; x < W; x++) {
+        if (fill[y * W + x] == 1) continue;
+        var near = false;
+        for (var dy = -2; dy <= 2 && !near; dy++) {
+          for (var dx = -2; dx <= 2; dx++) {
+            final xx = x + dx, yy = y + dy;
+            if (xx >= 0 && yy >= 0 && xx < W && yy < H && fill[yy * W + xx] == 1) {
+              near = true;
+              break;
+            }
+          }
+        }
+        if (!near) continue;
+        final i = ((rr.top + y) * w + rr.left + x) * 4;
+        s0 += px[i];
+        s1 += px[i + 1];
+        s2 += px[i + 2];
+        q0 += px[i] * px[i];
+        q1 += px[i + 1] * px[i + 1];
+        q2 += px[i + 2] * px[i + 2];
+        n++;
+      }
+    }
+    if (n < 20) return false;
+    double sd(double s, double q) => math.sqrt(math.max(0, q / n - (s / n) * (s / n)));
+    return sd(s0, q0) < 9 && sd(s1, q1) < 9 && sd(s2, q2) < 9;
+  }
+
   (_PatchRect, Uint8List, int) _wholeFill(Rect r, Uint8List? mask) {
     final rr = _clip(r);
     final fill = Uint8List(rr.width * rr.height);
@@ -306,6 +340,14 @@ class PageRaster {
       {Uint8List? mask, int threshold = 26, bool whole = false}) async {
     final (rr, fill, n) = whole ? _wholeFill(r, mask) : _inkFill(r, mask, threshold);
     if (n == 0) return 0;
+    if (_flatAround(rr, fill)) {
+      // plain paper or a flat colour around the spot: the classic fill is exact
+      // there (the model can leave faint ghosts of the letters on flat areas)
+      final p = _grouping ? null : _begin(Rect.fromLTWH(rr.left.toDouble(), rr.top.toDouble(), rr.width.toDouble(), rr.height.toDouble()));
+      _inpaint(rr, fill);
+      if (p != null) _commit(p);
+      return n;
+    }
     // bounds of what is filled
     var bx0 = rr.width, by0 = rr.height, bx1 = -1, by1 = -1;
     for (var y = 0; y < rr.height; y++) {

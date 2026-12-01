@@ -2,6 +2,9 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../services/lama_service.dart';
+import '../widgets/dialogs.dart';
+import '../widgets/tool_widgets.dart';
 import 'page_raster.dart';
 import 'raster_edit_base.dart';
 
@@ -40,6 +43,46 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
   String get saveSuffix => 'erased';
 
   EraseTool _tool = EraseTool.pen;
+
+  /// AI eraser (LaMa) for Rectangle / Magic / Erase Text: fills from the
+  /// surroundings like a photo editor, for pictures, patterns and shading.
+  bool _ai = false;
+  bool _aiReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+    LamaService.instance.isReady().then((v) {
+      if (mounted) setState(() => _aiReady = _ai = v);
+    });
+  }
+
+  Future<void> _toggleAi(bool on) async {
+    if (!on) {
+      setState(() => _ai = false);
+      return;
+    }
+    if (!_aiReady) {
+      final ok = await confirm(
+        context,
+        'The AI eraser fills erased spots from their surroundings — pictures, patterns, shading and coloured boxes '
+        'come out clean. It works on the phone; the AI model (${LamaService.sizeLabel}) is downloaded once.',
+        ok: 'Download',
+        title: 'AI eraser',
+      );
+      if (!ok || !mounted) return;
+      final done = await runWithProgress(context, 'Downloading AI eraser', (update) async {
+        await LamaService.instance.download((f, got, total) {
+          update('${(got / 1048576).toStringAsFixed(1)} of ${total > 0 ? (total / 1048576).toStringAsFixed(0) : '?'} MB', f);
+        });
+        return true;
+      });
+      if (done != true || !mounted) return;
+      _aiReady = await LamaService.instance.isReady();
+      if (!_aiReady) return;
+    }
+    if (mounted) setState(() => _ai = true);
+  }
   double _penSize = 20; // 0–65 (screen px)
   double _magicSize = 14; // 0–30
   final List<List<Offset>> _strokes = []; // raster px, pending (magic) or live (pen)
@@ -111,10 +154,15 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
             area = area == null ? d : area.expandToInclude(d);
           }
         }
+        final ai = _ai && _aiReady;
         await runEdit('AI is removing content', target: area, (r) async {
           for (final s in strokes) {
             final (rect, mask) = PageRaster.brushMask(s, radius);
-            r.eraseInk(rect, mask: mask, threshold: 16);
+            if (ai) {
+              await r.eraseAi(rect, LamaService.instance.run, mask: mask, threshold: 16);
+            } else {
+              r.eraseInk(rect, mask: mask, threshold: 16);
+            }
           }
           return strokes.length;
         });
@@ -125,8 +173,12 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
         if (b == null) return;
         setState(() => _box = null);
         final text = _tool == EraseTool.text;
+        final ai = _ai && _aiReady;
         await runEdit(text ? 'Removing text' : 'Removing content', target: b, (r) async {
-          if (text) {
+          if (ai) {
+            // text: only the letters are repainted; rectangle: everything in the box
+            await r.eraseAi(b, LamaService.instance.run, threshold: text ? 26 : 14, whole: !text);
+          } else if (text) {
             r.eraseInk(b, threshold: 26);
           } else {
             // remove everything inside, keep the paper's tone
@@ -411,6 +463,17 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
 
   Widget _options(ColorScheme scheme, bool pending) {
     final actions = Row(children: [
+      FilterChip(
+        avatar: Icon(Icons.auto_awesome, size: 16, color: _ai ? scheme.onPrimary : scheme.primary),
+        label: const Text('AI'),
+        selected: _ai,
+        showCheckmark: false,
+        selectedColor: scheme.primary,
+        labelStyle: TextStyle(color: _ai ? scheme.onPrimary : null),
+        tooltip: 'AI eraser: fills from the surroundings',
+        onSelected: busy == null ? _toggleAi : null,
+      ),
+      const SizedBox(width: 10),
       Expanded(child: OutlinedButton(onPressed: pending ? _cancel : null, child: const Text('Cancel'))),
       const SizedBox(width: 12),
       Expanded(child: FilledButton(onPressed: pending && busy == null ? _remove : null, child: const Text('Remove'))),
