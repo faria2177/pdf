@@ -19,13 +19,14 @@ import '../scan/id_card_page.dart';
 import '../scan/image_filters.dart';
 import '../scan/scan_review_page.dart';
 import '../scan/scan_service.dart';
-import '../services/thumbnail_service.dart';
 import '../services/folder_lock.dart';
 import '../services/update_service.dart';
 import 'reminders_page.dart';
 import 'update_page.dart';
 import 'wifi_transfer_page.dart';
 import 'compress_page.dart';
+import 'home_widgets.dart';
+import '../widgets/result_actions.dart' show formatBytes;
 import 'image_viewer_page.dart';
 import 'tools/extract_text_page.dart';
 import 'tools/export_page.dart';
@@ -232,70 +233,6 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _filterChips(ColorScheme scheme) {
-    final store = RecentStore.instance;
-    final lock = FolderLock.instance;
-    final all = lock.visible(store.items);
-    int inFolder(String f) => store.items.where((r) => r.folder == f).length;
-    int withTag(String t) => all.where((r) => r.tags.contains(t)).length;
-    return SizedBox(
-      height: 48,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        children: [
-          ChoiceChip(
-            label: Text('All ${all.length}'),
-            selected: _folder == null && _tag == null,
-            onSelected: (_) => setState(() => _folder = _tag = null),
-          ),
-          for (final f in store.folders)
-            Padding(
-              padding: const EdgeInsets.only(left: 6),
-              child: GestureDetector(
-                onLongPress: () => _folderActions(f),
-                child: ChoiceChip(
-                  avatar: Icon(
-                      lock.isLocked(f) ? (lock.isOpen(f) ? Icons.lock_open : Icons.lock) : Icons.folder_outlined,
-                      size: 18),
-                  label: Text(lock.isLocked(f) && !lock.isOpen(f) ? f : '$f ${inFolder(f)}'),
-                  selected: _folder == f,
-                  onSelected: (on) {
-                    if (on) {
-                      _selectFolder(f);
-                    } else {
-                      setState(() => _folder = null);
-                    }
-                  },
-                ),
-              ),
-            ),
-          for (final t in store.tags)
-            Padding(
-              padding: const EdgeInsets.only(left: 6),
-              child: ChoiceChip(
-                avatar: const Icon(Icons.sell_outlined, size: 16),
-                label: Text('$t ${withTag(t)}'),
-                selected: _tag == t,
-                onSelected: (on) => setState(() {
-                  _tag = on ? t : null;
-                  _folder = null;
-                }),
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.only(left: 6),
-            child: ActionChip(
-              avatar: Icon(Icons.create_new_folder_outlined, size: 18, color: scheme.primary),
-              label: const Text('Folder'),
-              onPressed: _newFolder,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   void _toggle(RecentFile r) => setState(() {
         if (!_selected.remove(r.path)) _selected.add(r.path);
       });
@@ -468,118 +405,33 @@ class _HomePageState extends State<HomePage> {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const IdCardPage()));
   }
 
-  void _more() {
-    void go(Widget Function(String, String) page) => _pickThen(page);
-    final sections = <(String, List<_Tool>)>[
-      (
-        'Convert',
-        [
-          _Tool(Icons.image_outlined, 'Images to PDF', '', _images),
-          _Tool(Icons.description_outlined, 'PDF to Word', '', () => go((p, n) => PdfToWordPage(path: p, name: n))),
-          _Tool(Icons.table_chart_outlined, 'PDF to Excel', '', () => go((p, n) => PdfToExcelPage(path: p, name: n))),
-          _Tool(Icons.photo_library_outlined, 'PDF to JPG', '', () => go((p, n) => PdfToImagesPage(path: p, name: n))),
-          _Tool(Icons.view_day_outlined, 'Long image', '',
-              () => go((p, n) => ExportPage(path: p, name: n, kind: ExportKind.longImage))),
-          _Tool(Icons.slideshow_outlined, 'PDF to PPT', '', () => go((p, n) => ExportPage(path: p, name: n, kind: ExportKind.pptx))),
-          _Tool(Icons.text_snippet_outlined, 'Extract text', '', () => go((p, n) => ExtractTextPage(path: p, name: n))),
-        ]
-      ),
-      (
-        'Edit & sign',
-        [
-          _Tool(Icons.edit_document, 'Edit PDF', '', () => go((p, n) => PdfEditorPage(path: p, name: n))),
-          _Tool(Icons.text_snippet_outlined, 'Edit Text', '', () => go((p, n) => EditTextPage(path: p, name: n))),
-          _Tool(Icons.auto_fix_high_outlined, 'Smart Erase', '', () => go((p, n) => SmartErasePage(path: p, name: n))),
-          _Tool(Icons.crop, 'Crop pages', '', () => go((p, n) => CropPdfPage(path: p, name: n))),
-          _Tool(Icons.draw_outlined, 'Sign PDF', '',
-              () => go((p, n) => PdfEditorPage(path: p, name: n, mode: EditorMode.sign))),
-          _Tool(Icons.format_color_fill, 'Redact PDF', '', () => go((p, n) => RedactPage(path: p, name: n))),
-          _Tool(Icons.document_scanner_outlined, 'OCR PDF', '', () => go((p, n) => OcrPage(path: p, name: n))),
-          _Tool(Icons.edit_note, 'Fill form', '', () => go((p, n) => FillFormPage(path: p, name: n))),
-          _Tool(Icons.format_list_numbered, 'Page numbers', '', () => go((p, n) => PageNumbersPage(path: p, name: n))),
-          _Tool(Icons.branding_watermark_outlined, 'Watermark', '',
-              () => go((p, n) => PageNumbersPage(path: p, name: n, watermarkFirst: true))),
-          _Tool(Icons.approval_outlined, 'Stamp', '', () => go((p, n) => PdfEditorPage(path: p, name: n, mode: EditorMode.stamp))),
-        ]
-      ),
-      (
-        'Optimize & secure',
-        [
-          _Tool(Icons.compress, 'Compress PDF', '', () => go((p, n) => CompressPage(path: p, name: n))),
-          _Tool(Icons.lock_outline, 'Protect PDF', '', () => go((p, n) => ProtectPage(path: p, name: n))),
-          _Tool(Icons.lock_open, 'Remove password', '', () => go((p, n) => UnlockPage(path: p, name: n))),
-          _Tool(Icons.content_cut, 'Extract pages', '', () => _split(extract: true)),
-          _Tool(Icons.photo_size_select_large, 'Resize image', '', _resizeImages),
-          _Tool(Icons.wifi_tethering, 'Wi-Fi transfer', '',
-              () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WifiTransferPage()))),
-        ]
-      ),
-    ];
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheet) {
-        final scheme = Theme.of(sheet).colorScheme;
-        return DraggableScrollableSheet(
-          expand: false,
-          initialChildSize: 0.72,
-          maxChildSize: 0.95,
-          builder: (_, scroll) => ListView(
-            controller: scroll,
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-            children: [
-              Text('All tools', style: Theme.of(sheet).textTheme.titleLarge),
-              for (final (title, tools) in sections) ...[
-                Padding(
-                  padding: const EdgeInsets.only(top: 18, bottom: 8),
-                  child: Text(title.toUpperCase(),
-                      style: TextStyle(color: scheme.primary, fontWeight: FontWeight.w700, fontSize: 12, letterSpacing: 0.8)),
-                ),
-                GridView.count(
-                  crossAxisCount: 4,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 8,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 0.82,
-                  children: [
-                    for (final t in tools)
-                      InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () {
-                          Navigator.pop(sheet);
-                          t.onTap();
-                        },
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Container(
-                              width: 52,
-                              height: 52,
-                              decoration: BoxDecoration(
-                                color: scheme.primaryContainer,
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child: Icon(t.icon, color: scheme.onPrimaryContainer, size: 26),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(t.title,
-                                textAlign: TextAlign.center,
-                                maxLines: 2,
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ],
-          ),
-        );
-      },
-    );
+  // ------------------------------------------------------------------ tabs
+
+  /// 0 Home · 1 Files · 2 Tools · 3 Settings
+  int _tab = 0;
+
+  /// Files tab: grid or list, and the order.
+  bool _grid = false;
+  String _sort = 'date';
+
+  /// Size of everything in the library (Files tab header).
+  Future<(int, int)>? _usage;
+
+  Future<(int, int)> _measure() async {
+    var bytes = 0, n = 0;
+    for (final r in RecentStore.instance.items) {
+      try {
+        bytes += File(r.path).lengthSync();
+        n++;
+      } catch (_) {}
+    }
+    return (bytes, n);
   }
+
+  void _goTab(int i) => setState(() {
+        _tab = i;
+        if (i == 1) _usage = _measure();
+      });
 
   Future<void> _resizeImages() async {
     final files = await FileService.pickImages();
@@ -587,8 +439,72 @@ class _HomePageState extends State<HomePage> {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ResizeImagePage(files: files)));
   }
 
+  void _push(Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+
+  /// Every tool of the app, grouped like the Tools tab shows them.
+  List<ToolSection> _toolSections() {
+    void go(Widget Function(String, String) page) => _pickThen(page);
+    return [
+      ToolSection('Scan', [
+        HomeTool(Icons.document_scanner_outlined, 'Smart Scan', _scan),
+        HomeTool(Icons.badge_outlined, 'ID Cards', _idCard, tone: 1),
+        HomeTool(Icons.text_fields, 'Extract Text', () => go((p, n) => ExtractTextPage(path: p, name: n))),
+        HomeTool(Icons.find_in_page_outlined, 'OCR PDF', () => go((p, n) => OcrPage(path: p, name: n)), tone: 1),
+      ]),
+      ToolSection('Import', [
+        HomeTool(Icons.image_outlined, 'Import Images', _images),
+        HomeTool(Icons.drive_folder_upload_outlined, 'Import Files', _open, tone: 1),
+        HomeTool(Icons.wifi_tethering, 'Wi-Fi Transfer', () => _push(const WifiTransferPage()), tone: 2),
+      ]),
+      ToolSection('Convert', [
+        HomeTool(Icons.description_outlined, 'To Word', () => go((p, n) => PdfToWordPage(path: p, name: n))),
+        HomeTool(Icons.table_chart_outlined, 'To Excel', () => go((p, n) => PdfToExcelPage(path: p, name: n)), tone: 1),
+        HomeTool(Icons.slideshow_outlined, 'To PPT', () => go((p, n) => ExportPage(path: p, name: n, kind: ExportKind.pptx)),
+            tone: 2),
+        HomeTool(Icons.photo_library_outlined, 'PDF to Images', () => go((p, n) => PdfToImagesPage(path: p, name: n))),
+        HomeTool(Icons.view_day_outlined, 'PDF to Long',
+            () => go((p, n) => ExportPage(path: p, name: n, kind: ExportKind.longImage)),
+            tone: 1),
+        HomeTool(Icons.collections_outlined, 'Images to PDF', _images, tone: 2),
+      ]),
+      ToolSection('Edit', [
+        HomeTool(Icons.draw_outlined, 'Sign', () => go((p, n) => PdfEditorPage(path: p, name: n, mode: EditorMode.sign))),
+        HomeTool(Icons.edit_document, 'Edit PDF', () => go((p, n) => PdfEditorPage(path: p, name: n)), tone: 1),
+        HomeTool(Icons.text_snippet_outlined, 'Edit Text', () => go((p, n) => EditTextPage(path: p, name: n)), tone: 2),
+        HomeTool(Icons.auto_fix_high_outlined, 'Smart Erase', () => go((p, n) => SmartErasePage(path: p, name: n))),
+        HomeTool(Icons.crop, 'Crop', () => go((p, n) => CropPdfPage(path: p, name: n)), tone: 1),
+        HomeTool(Icons.branding_watermark_outlined, 'Add Watermark',
+            () => go((p, n) => PageNumbersPage(path: p, name: n, watermarkFirst: true)),
+            tone: 2),
+        HomeTool(Icons.approval_outlined, 'Stamp', () => go((p, n) => PdfEditorPage(path: p, name: n, mode: EditorMode.stamp))),
+        HomeTool(Icons.format_list_numbered, 'Page Numbers', () => go((p, n) => PageNumbersPage(path: p, name: n)), tone: 1),
+        HomeTool(Icons.edit_note, 'Fill Form', () => go((p, n) => FillFormPage(path: p, name: n)), tone: 2),
+        HomeTool(Icons.format_color_fill, 'Redact', () => go((p, n) => RedactPage(path: p, name: n))),
+        HomeTool(Icons.merge_type, 'Merge Files', _combine, tone: 1),
+        HomeTool(Icons.call_split, 'Split PDF', () => _split(extract: false), tone: 2),
+        HomeTool(Icons.content_cut, 'Extract PDF Pages', () => _split(extract: true)),
+        HomeTool(Icons.swap_vert, 'Reorder Pages', _organize, tone: 1),
+        HomeTool(Icons.lock_outline, 'Lock', () => go((p, n) => ProtectPage(path: p, name: n)), tone: 2),
+        HomeTool(Icons.lock_open, 'Unlock', () => go((p, n) => UnlockPage(path: p, name: n))),
+        HomeTool(Icons.compress, 'Compress', () => go((p, n) => CompressPage(path: p, name: n)), tone: 1),
+      ]),
+      ToolSection('Utilities', [
+        HomeTool(Icons.photo_size_select_large, 'Resize Image', _resizeImages),
+        HomeTool(Icons.manage_search, 'Search Documents', () => _push(const SearchPage()), tone: 1),
+        HomeTool(Icons.event_outlined, 'Expiry Reminders', () => _push(const RemindersPage()), tone: 2),
+        HomeTool(Icons.picture_as_pdf_outlined, 'Open PDF', _open),
+        HomeTool(Icons.backup_outlined, 'Backup', () => _goTab(3), tone: 1),
+      ]),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
+    final store = RecentStore.instance;
+    if (_folder != null && !store.folders.contains(_folder)) _folder = null;
+    if (_tag != null && !store.tags.contains(_tag)) _tag = null;
+    _selected.removeWhere((path) => !store.items.any((r) => r.path == path));
+    final scheme = Theme.of(context).colorScheme;
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
@@ -597,12 +513,20 @@ class _HomePageState extends State<HomePage> {
           setState(_selected.clear);
           return;
         }
+        if (_tab == 1 && (_folder != null || _tag != null)) {
+          setState(() => _folder = _tag = null);
+          return;
+        }
+        if (_tab != 0) {
+          _goTab(0);
+          return;
+        }
         final exit = await showDialog<bool>(
           context: context,
           builder: (d) => AlertDialog(
             icon: const Icon(Icons.exit_to_app),
             title: const Text('Exit CamStudio?'),
-            content: const Text('Your files stay in Recent.'),
+            content: const Text('Your files stay in the app.'),
             actions: [
               TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
               FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('Exit')),
@@ -611,229 +535,477 @@ class _HomePageState extends State<HomePage> {
         );
         if (exit == true) await SystemNavigator.pop();
       },
-      child: _buildHome(context),
-    );
-  }
-
-  Widget _buildHome(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final store = RecentStore.instance;
-    if (_folder != null && !store.folders.contains(_folder)) _folder = null;
-    if (_tag != null && !store.tags.contains(_tag)) _tag = null;
-    final recent = _visible;
-    final tools = <_Tool>[
-      _Tool(Icons.picture_as_pdf_outlined, 'Open PDF', 'Read, search, bookmarks', _open),
-      _Tool(Icons.compress, 'Compress PDF', 'Smaller files for email', () => _pickThen((p, n) => CompressPage(path: p, name: n))),
-      _Tool(Icons.dashboard_customize_outlined, 'Organize pages', 'Reorder, rotate, delete, insert', _organize),
-      _Tool(Icons.merge_type, 'Combine files', 'Merge PDFs and images', _combine),
-      _Tool(Icons.call_split, 'Split PDF', 'Every N pages or by ranges', () => _split(extract: false)),
-      _Tool(Icons.apps, 'More', 'Images to PDF, Word, Excel, sign…', _more),
-    ];
-
-    // Drop selections whose files have gone.
-    _selected.removeWhere((path) => !store.items.any((r) => r.path == path));
-    return Scaffold(
-      appBar: _selecting
-          ? AppBar(
-              leading: IconButton(
-                tooltip: 'Cancel',
-                icon: const Icon(Icons.close),
-                onPressed: () => setState(_selected.clear),
-              ),
-              title: Text('${_selected.length} selected'),
-              actions: [
-                IconButton(
-                  tooltip: _selected.length == recent.length ? 'Select none' : 'Select all',
-                  icon: Icon(_selected.length == recent.length ? Icons.deselect : Icons.select_all),
-                  onPressed: () => setState(() {
-                    if (_selected.length == recent.length) {
-                      _selected.clear();
-                    } else {
-                      _selected.addAll(recent.map((r) => r.path));
-                    }
-                  }),
-                ),
-                IconButton(tooltip: 'Move to folder', icon: const Icon(Icons.drive_file_move_outline), onPressed: _moveSelected),
-                IconButton(tooltip: 'Share', icon: const Icon(Icons.share_outlined), onPressed: _shareSelected),
-                IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline), onPressed: _deleteSelected),
-              ],
-            )
-          : AppBar(
-              title: const Text('CamStudio'),
-              actions: [
-                IconButton(
-                  tooltip: 'Search documents',
-                  icon: const Icon(Icons.search),
-                  onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SearchPage())),
-                ),
-                IconButton(
-                  tooltip: 'Settings',
-                  icon: ValueListenableBuilder<AppRelease?>(
-                    valueListenable: UpdateService.instance.available,
-                    builder: (_, r, _) => Badge(isLabelVisible: r != null, child: const Icon(Icons.settings_outlined)),
-                  ),
-                  onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage())),
-                ),
-              ],
-            ),
-      body: CustomScrollView(
-        slivers: [
-          // The two things people open the app for: big buttons on top.
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            sliver: SliverToBoxAdapter(
-              // Both buttons get exactly the same standard size, whatever their text.
-              child: SizedBox(
-                height: 132,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: _BigAction(icon: Icons.document_scanner, title: 'Scan', subtitle: 'Documents', onTap: _scan)),
-                    const SizedBox(width: 12),
-                    Expanded(child: _BigAction(icon: Icons.badge_outlined, title: 'ID Card', subtitle: 'Front & back', onTap: _idCard)),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          const SliverPadding(
-            padding: EdgeInsets.fromLTRB(20, 12, 20, 4),
-            sliver: SliverToBoxAdapter(child: Text('Tools', style: TextStyle(fontWeight: FontWeight.w600))),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            sliver: SliverGrid(
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 220,
-                mainAxisExtent: 96,
-                crossAxisSpacing: 4,
-                mainAxisSpacing: 4,
-              ),
-              delegate: SliverChildBuilderDelegate(
-                (context, i) => _ToolCard(tool: tools[i]),
-                childCount: tools.length,
-              ),
-            ),
-          ),
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 8, 4),
-            sliver: SliverToBoxAdapter(
-              child: Row(
-                children: [
-                  const Expanded(child: Text('Recent', style: TextStyle(fontWeight: FontWeight.w600))),
-                  if (recent.isNotEmpty && !_selecting)
-                    TextButton.icon(
-                      onPressed: () => setState(() => _selected.add(recent.first.path)),
-                      icon: const Icon(Icons.checklist, size: 18),
-                      label: const Text('Select'),
-                    ),
-                  if (store.items.isNotEmpty && !_selecting && _folder == null && _tag == null)
-                    TextButton(
-                      onPressed: () async {
-                        if (await confirm(context, 'Remove all recent files from this app?', ok: 'Clear')) {
-                          await RecentStore.instance.clear();
-                        }
-                      },
-                      child: const Text('Clear'),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          if (store.items.isNotEmpty) SliverToBoxAdapter(child: _filterChips(scheme)),
-          if (recent.isEmpty)
-            SliverPadding(
-              padding: const EdgeInsets.all(24),
-              sliver: SliverToBoxAdapter(
-                child: Center(
-                  child: Text(
-                    store.items.isEmpty
-                        ? 'Files you open appear here.'
-                        : _folder != null
-                            ? 'This folder is empty. Long-press a document → Move to folder.'
-                            : 'No documents with this tag.',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.grey),
-                  ),
-                ),
-              ),
-            )
-          else
-            SliverList.builder(
-              itemCount: recent.length,
-              itemBuilder: (context, i) {
-                final r = recent[i];
-                final picked = _selected.contains(r.path);
-                return ListTile(
-                  selected: picked,
-                  selectedTileColor: scheme.secondaryContainer.withValues(alpha: .55),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                  leading: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      _RecentThumb(key: ValueKey(r.path), item: r),
-                      if (picked)
-                        Positioned(
-                          right: -4,
-                          bottom: -4,
-                          child: CircleAvatar(
-                            radius: 11,
-                            backgroundColor: scheme.primary,
-                            child: Icon(Icons.check, size: 15, color: scheme.onPrimary),
-                          ),
-                        ),
-                    ],
-                  ),
-                  title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  subtitle: r.isPdf
-                      ? FutureBuilder<int?>(
-                          key: ValueKey('n${r.path}'),
-                          future: ThumbnailService.pageCount(r.path),
-                          builder: (context, snap) {
-                            final n = snap.data;
-                            final pages = n == null ? '' : ' · $n page${n == 1 ? '' : 's'}';
-                            return Text('PDF$pages · ${_size(r.path)}${_ago(r.openedAt)}${_meta(r)}',
-                                maxLines: 1, overflow: TextOverflow.ellipsis);
-                          },
-                        )
-                      : Text('${r.ext.toUpperCase()} · ${_size(r.path)}${_ago(r.openedAt)}${_meta(r)}',
-                          maxLines: 1, overflow: TextOverflow.ellipsis),
-                  onTap: () => _selecting ? _toggle(r) : _openRecent(r),
-                  onLongPress: () => _selecting ? _toggle(r) : _recentActions(r),
-                  trailing: _selecting
-                      ? Checkbox(value: picked, onChanged: (_) => _toggle(r))
-                      : IconButton(
-                          tooltip: 'Options',
-                          icon: const Icon(Icons.more_vert),
-                          onPressed: () => _recentActions(r),
-                        ),
-                );
-              },
-            ),
-          const SliverToBoxAdapter(child: SizedBox(height: 24)),
-        ],
+      child: Scaffold(
+        body: IndexedStack(
+          index: _tab,
+          children: [
+            _homeTab(scheme),
+            _filesTab(scheme),
+            ToolsTab(sections: _toolSections(), onWhatsNew: () => _push(const ReleaseNotesPage())),
+            const SettingsPage(),
+          ],
+        ),
+        floatingActionButton: _tab <= 1 && !_selecting ? _scanButtons(scheme) : null,
+        bottomNavigationBar: _selecting ? _selectionBar(scheme) : _navBar(scheme),
       ),
     );
   }
 
-  /// " · Office · #bill" (folder only when not already filtering by it).
-  String _meta(RecentFile r) {
-    final parts = [
-      if (r.folder != null && _folder == null) r.folder!,
-      for (final t in r.tags) '#$t',
-    ];
-    return parts.isEmpty ? '' : ' · ${parts.join(' ')}';
+  Widget _navBar(ColorScheme scheme) => NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: _goTab,
+        destinations: [
+          const NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
+          const NavigationDestination(icon: Icon(Icons.description_outlined), selectedIcon: Icon(Icons.description), label: 'Files'),
+          const NavigationDestination(icon: Icon(Icons.grid_view_outlined), selectedIcon: Icon(Icons.grid_view_rounded), label: 'Tools'),
+          NavigationDestination(
+            icon: ValueListenableBuilder<AppRelease?>(
+              valueListenable: UpdateService.instance.available,
+              builder: (_, r, _) => Badge(isLabelVisible: r != null, child: const Icon(Icons.settings_outlined)),
+            ),
+            selectedIcon: const Icon(Icons.settings),
+            label: 'Setting',
+          ),
+        ],
+      );
+
+  Widget _selectionBar(ColorScheme scheme) {
+    final all = _visible;
+    Widget act(IconData i, String label, VoidCallback onTap) => Expanded(
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(i),
+                const SizedBox(height: 4),
+                Text(label, style: const TextStyle(fontSize: 12)),
+              ]),
+            ),
+          ),
+        );
+    return Material(
+      color: scheme.surfaceContainer,
+      child: SafeArea(
+        top: false,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+            child: Row(children: [
+              Expanded(child: Text('${_selected.length} selected', style: const TextStyle(fontWeight: FontWeight.w600))),
+              TextButton(
+                onPressed: () => setState(() {
+                  if (_selected.length == all.length) {
+                    _selected.clear();
+                  } else {
+                    _selected.addAll(all.map((r) => r.path));
+                  }
+                }),
+                child: Text(_selected.length == all.length ? 'Select none' : 'Select all'),
+              ),
+            ]),
+          ),
+          Row(children: [
+            act(Icons.share_outlined, 'Share', _shareSelected),
+            act(Icons.drive_file_move_outline, 'Move', _moveSelected),
+            act(Icons.delete_outline, 'Delete', _deleteSelected),
+            act(Icons.close, 'Cancel', () => setState(_selected.clear)),
+          ]),
+        ]),
+      ),
+    );
   }
 
-  static String _size(String path) {
-    try {
-      final b = File(path).lengthSync();
-      final s = b < 1024 * 1024 ? '${(b / 1024).toStringAsFixed(0)} KB' : '${(b / 1024 / 1024).toStringAsFixed(1)} MB';
-      return '$s · ';
-    } catch (_) {
-      return '';
-    }
+  /// The two round camera buttons (ID Card above Scan).
+  Widget _scanButtons(ColorScheme scheme) {
+    Widget fab(String label, VoidCallback onTap, String tag) => SizedBox(
+          width: 84,
+          height: 84,
+          child: FloatingActionButton(
+            heroTag: tag,
+            shape: const CircleBorder(),
+            backgroundColor: scheme.primary,
+            foregroundColor: scheme.onPrimary,
+            onPressed: onTap,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.photo_camera, size: 30),
+              Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            ]),
+          ),
+        );
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      fab('Id Card', _idCard, 'id'),
+      const SizedBox(height: 14),
+      fab('Scan', _scan, 'scan'),
+    ]);
   }
+
+  List<(String, VoidCallback)> _quickActions(RecentFile r) => [
+        ('Share', () => _shareRecent(r)),
+        if (r.isPdf)
+          ('Tools', () => _docTools(r))
+        else if (r.isImage)
+          (
+            'Save as PDF',
+            () => _push(OrganizePage(sources: [PickedFile(r.path, r.name)], title: 'Images to PDF', outputName: '${FileService.withoutExtension(r.name)}.pdf'))
+          )
+        else
+          ('Open with', () => _openExternally(r)),
+        ('View', () => _openRecent(r)),
+      ];
+
+  DocRow _row(RecentFile r, {bool actions = false}) => DocRow(
+        item: r,
+        selected: _selected.contains(r.path),
+        onTap: () => _selecting ? _toggle(r) : _openRecent(r),
+        onLongPress: () => _selecting ? _toggle(r) : _recentActions(r),
+        onCheck: () => _toggle(r),
+        actions: actions && !_selecting ? _quickActions(r) : null,
+      );
+
+  Widget _homeTab(ColorScheme scheme) {
+    final recent = FolderLock.instance.visible(RecentStore.instance.items);
+    final quick = [
+      HomeTool(Icons.document_scanner_outlined, 'Smart Scan', _scan),
+      HomeTool(Icons.picture_as_pdf_outlined, 'PDF Tools', () => _goTab(2), tone: 1),
+      HomeTool(Icons.image_outlined, 'Import Images', _images, tone: 2),
+      HomeTool(Icons.drive_folder_upload_outlined, 'Import Files', _open),
+      HomeTool(Icons.badge_outlined, 'ID Cards', _idCard, tone: 1),
+      HomeTool(Icons.text_fields, 'Extract Text', () => _pickThen((p, n) => ExtractTextPage(path: p, name: n)), tone: 2),
+      HomeTool(Icons.edit_document, 'Edit PDF', () => _pickThen((p, n) => PdfEditorPage(path: p, name: n))),
+      HomeTool(Icons.grid_view_rounded, 'All', () => _goTab(2), tone: 1),
+    ];
+    return SafeArea(
+      child: CustomScrollView(slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+            child: Row(children: [
+              Expanded(child: SearchPill(onTap: () => _push(const SearchPage()))),
+              IconButton(
+                tooltip: 'Wi-Fi transfer',
+                icon: Icon(Icons.wifi_tethering, color: scheme.primary, size: 30),
+                onPressed: () => _push(const WifiTransferPage()),
+              ),
+            ]),
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 12),
+          sliver: SliverToBoxAdapter(child: ToolGrid(tools: quick)),
+        ),
+        SliverToBoxAdapter(
+          child: Container(
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLow,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(22)),
+            ),
+            padding: const EdgeInsets.fromLTRB(20, 16, 8, 4),
+            child: Row(children: [
+              const Expanded(child: Text('Recents', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700))),
+              TextButton(
+                onPressed: () => _goTab(1),
+                child: const Row(mainAxisSize: MainAxisSize.min, children: [Text('View All'), Icon(Icons.chevron_right)]),
+              ),
+            ]),
+          ),
+        ),
+        if (recent.isEmpty)
+          SliverToBoxAdapter(
+            child: Container(
+              color: scheme.surfaceContainerLow,
+              padding: const EdgeInsets.all(32),
+              child: const Text('Scan or import a document — it appears here.',
+                  textAlign: TextAlign.center, style: TextStyle(color: Colors.grey)),
+            ),
+          )
+        else
+          SliverList.builder(
+            itemCount: recent.length.clamp(0, 30),
+            itemBuilder: (context, i) => ColoredBox(
+              color: scheme.surfaceContainerLow,
+              child: Column(children: [
+                _row(recent[i], actions: i == 0),
+                if (i == 0) Divider(height: 1, indent: 16, endIndent: 16, color: scheme.outlineVariant),
+              ]),
+            ),
+          ),
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Container(color: scheme.surfaceContainerLow, height: 200),
+        ),
+      ]),
+    );
+  }
+
+  /// Folder / tag picker behind "All (n) ▾".
+  void _pickFilter() {
+    final store = RecentStore.instance;
+    final lock = FolderLock.instance;
+    final all = lock.visible(store.items);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(
+              leading: const Icon(Icons.all_inbox_outlined),
+              title: Text('All (${all.length})'),
+              selected: _folder == null && _tag == null,
+              onTap: () {
+                Navigator.pop(sheet);
+                setState(() => _folder = _tag = null);
+              },
+            ),
+            for (final f in store.folders)
+              ListTile(
+                leading: Icon(lock.isLocked(f) ? (lock.isOpen(f) ? Icons.lock_open : Icons.lock) : Icons.folder_outlined),
+                title: Text(f),
+                selected: _folder == f,
+                onTap: () {
+                  Navigator.pop(sheet);
+                  _selectFolder(f);
+                },
+              ),
+            for (final t in store.tags)
+              ListTile(
+                leading: const Icon(Icons.sell_outlined),
+                title: Text('#$t (${all.where((r) => r.tags.contains(t)).length})'),
+                selected: _tag == t,
+                onTap: () {
+                  Navigator.pop(sheet);
+                  setState(() {
+                    _tag = t;
+                    _folder = null;
+                  });
+                },
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  List<RecentFile> _sorted(List<RecentFile> items) {
+    final l = [...items];
+    switch (_sort) {
+      case 'name':
+        l.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      case 'size':
+        int size(RecentFile r) {
+          try {
+            return File(r.path).lengthSync();
+          } catch (_) {
+            return 0;
+          }
+        }
+        l.sort((a, b) => size(b).compareTo(size(a)));
+      default:
+        l.sort((a, b) => b.openedAt.compareTo(a.openedAt));
+    }
+    return l;
+  }
+
+  Widget _filesTab(ColorScheme scheme) {
+    final store = RecentStore.instance;
+    final lock = FolderLock.instance;
+    final files = _sorted(_visible);
+    final filtered = _folder != null || _tag != null;
+    final label = _folder ?? (_tag != null ? '#$_tag' : 'All');
+    Widget card(IconData icon, String text, VoidCallback onTap, Color color) => Expanded(
+          child: Material(
+            color: scheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(12),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 18),
+                child: Column(children: [
+                  Icon(icon, size: 36, color: color),
+                  const SizedBox(height: 8),
+                  Text(text, style: const TextStyle(fontSize: 14)),
+                ]),
+              ),
+            ),
+          ),
+        );
+    return SafeArea(
+      child: CustomScrollView(slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Row(children: [
+              Icon(Icons.folder_copy_outlined, size: 34, color: scheme.onSurface),
+              const SizedBox(width: 10),
+              FutureBuilder<(int, int)>(
+                future: _usage ??= _measure(),
+                builder: (context, snap) {
+                  final (bytes, n) = snap.data ?? (0, 0);
+                  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('${formatBytes(bytes)} · $n files', style: const TextStyle(fontSize: 14)),
+                    const SizedBox(height: 4),
+                    SizedBox(
+                      width: 120,
+                      child: LinearProgressIndicator(
+                        value: (bytes / (2 * 1024 * 1024 * 1024)).clamp(.02, 1),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                  ]);
+                },
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: SearchPill(onTap: () => _push(const SearchPage()))),
+            ]),
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          sliver: SliverToBoxAdapter(
+            child: Row(children: [
+              card(Icons.drive_folder_upload, 'Import Files', _open, scheme.primary),
+              const SizedBox(width: 10),
+              card(Icons.image, 'Import Images', _images, scheme.tertiary),
+              const SizedBox(width: 10),
+              card(Icons.create_new_folder, 'Create Folder', _newFolder, scheme.secondary),
+            ]),
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: Container(
+            color: scheme.surfaceContainerLow,
+            padding: const EdgeInsets.fromLTRB(8, 10, 4, 4),
+            child: Row(children: [
+              if (filtered)
+                IconButton(icon: const Icon(Icons.arrow_back), onPressed: () => setState(() => _folder = _tag = null)),
+              TextButton(
+                onPressed: _pickFilter,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(label, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: scheme.onSurface)),
+                  Text(' (${files.length})', style: TextStyle(fontSize: 18, color: scheme.onSurfaceVariant)),
+                  Icon(Icons.arrow_drop_down, color: scheme.onSurface),
+                ]),
+              ),
+              const Spacer(),
+              PopupMenuButton<String>(
+                tooltip: 'Sort',
+                icon: const Icon(Icons.sort),
+                initialValue: _sort,
+                onSelected: (v) => setState(() => _sort = v),
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'date', child: Text('Newest first')),
+                  PopupMenuItem(value: 'name', child: Text('Name (A–Z)')),
+                  PopupMenuItem(value: 'size', child: Text('Largest first')),
+                ],
+              ),
+              IconButton(
+                tooltip: _grid ? 'List' : 'Grid',
+                icon: Icon(_grid ? Icons.view_list_outlined : Icons.grid_view_outlined),
+                onPressed: () => setState(() => _grid = !_grid),
+              ),
+              IconButton(
+                tooltip: 'Select',
+                icon: const Icon(Icons.library_add_check_outlined),
+                onPressed: files.isEmpty
+                    ? null
+                    : () => setState(() {
+                          if (_selecting) {
+                            _selected.clear();
+                          } else {
+                            _selected.add(files.first.path);
+                          }
+                        }),
+              ),
+            ]),
+          ),
+        ),
+        if (!filtered)
+          SliverToBoxAdapter(
+            child: ColoredBox(
+              color: scheme.surfaceContainerLow,
+              child: Column(children: [
+                for (final f in store.folders)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                    child: Material(
+                      color: scheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(12),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => _selectFolder(f),
+                        onLongPress: () => _folderActions(f),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 8, 14),
+                          child: Row(children: [
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(10)),
+                              child: Icon(
+                                lock.isLocked(f) ? (lock.isOpen(f) ? Icons.lock_open : Icons.lock) : Icons.folder,
+                                color: scheme.onPrimary,
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(child: Text(f, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w500))),
+                            if (!lock.isLocked(f) || lock.isOpen(f))
+                              Text('${store.items.where((r) => r.folder == f).length}',
+                                  style: TextStyle(color: scheme.onSurfaceVariant)),
+                            IconButton(icon: const Icon(Icons.more_vert), onPressed: () => _folderActions(f)),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
+          ),
+        if (files.isEmpty)
+          SliverToBoxAdapter(
+            child: Container(
+              color: scheme.surfaceContainerLow,
+              padding: const EdgeInsets.all(32),
+              child: Text(filtered ? 'Nothing here yet. Long-press a document → Move to folder.' : 'No documents yet.',
+                  textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
+            ),
+          )
+        else if (_grid)
+          SliverToBoxAdapter(
+            child: Container(
+              color: scheme.surfaceContainerLow,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 130, childAspectRatio: .72),
+                itemCount: files.length,
+                itemBuilder: (context, i) {
+                  final r = files[i];
+                  return DocTile(
+                    item: r,
+                    selected: _selected.contains(r.path),
+                    onTap: () => _selecting ? _toggle(r) : _openRecent(r),
+                    onLongPress: () => _selecting ? _toggle(r) : _recentActions(r),
+                  );
+                },
+              ),
+            ),
+          )
+        else
+          SliverList.builder(
+            itemCount: files.length,
+            itemBuilder: (context, i) => ColoredBox(color: scheme.surfaceContainerLow, child: _row(files[i])),
+          ),
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Container(color: scheme.surfaceContainerLow, height: 200),
+        ),
+      ]),
+    );
+  }
+
+
 
   // ---------------------------------------------------------------- recent item actions
 
@@ -1129,166 +1301,5 @@ class _HomePageState extends State<HomePage> {
     if (mounted) toast(context, 'Deleted ${r.name}');
   }
 
-  static String _ago(DateTime t) {
-    final d = DateTime.now().difference(t);
-    if (d.inMinutes < 1) return 'Just now';
-    if (d.inHours < 1) return '${d.inMinutes} min ago';
-    if (d.inDays < 1) return '${d.inHours} h ago';
-    if (d.inDays < 30) return '${d.inDays} d ago';
-    return '${t.year}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')}';
-  }
-}
 
-class _Tool {
-  const _Tool(this.icon, this.title, this.subtitle, this.onTap);
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-}
-
-class _ToolCard extends StatelessWidget {
-  const _ToolCard({required this.tool});
-  final _Tool tool;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: tool.onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              Icon(tool.icon, color: scheme.primary, size: 30),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(tool.title, style: const TextStyle(fontWeight: FontWeight.w600), maxLines: 1),
-                    const SizedBox(height: 2),
-                    Text(tool.subtitle, style: Theme.of(context).textTheme.bodySmall, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Preview for a Recent entry: first page for PDFs, the picture for images, a file badge otherwise.
-class _RecentThumb extends StatefulWidget {
-  const _RecentThumb({required this.item, super.key});
-  final RecentFile item;
-
-  @override
-  State<_RecentThumb> createState() => _RecentThumbState();
-}
-
-class _RecentThumbState extends State<_RecentThumb> {
-  late final Future<File?>? _thumb = widget.item.isPdf ? ThumbnailService.thumbnailFor(widget.item.path) : null;
-
-  Widget _badge(ColorScheme scheme) {
-    final (icon, color) = switch (widget.item.ext) {
-      'docx' || 'doc' => (Icons.description, const Color(0xFF2B579A)),
-      'xlsx' || 'xls' => (Icons.table_chart, const Color(0xFF217346)),
-      'pptx' || 'ppt' => (Icons.slideshow, const Color(0xFFD24726)),
-      'txt' => (Icons.notes, const Color(0xFF616161)),
-      'zip' => (Icons.folder_zip, const Color(0xFFF57C00)),
-      _ => (Icons.insert_drive_file, scheme.outline),
-    };
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Icon(icon, color: color, size: 24),
-        Text(widget.item.ext.toUpperCase(),
-            style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: color)),
-      ],
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final Widget child;
-    if (widget.item.isImage) {
-      child = Image.file(File(widget.item.path), fit: BoxFit.cover, cacheWidth: 120, gaplessPlayback: true,
-          errorBuilder: (_, _, _) => Icon(Icons.broken_image_outlined, color: scheme.outline));
-    } else if (widget.item.isPdf) {
-      child = FutureBuilder<File?>(
-        future: _thumb,
-        builder: (context, snap) {
-          if (snap.connectionState != ConnectionState.done) {
-            return const Center(child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.5)));
-          }
-          final f = snap.data;
-          if (f == null) return Icon(Icons.lock_outline, size: 20, color: scheme.outline);
-          return Image.file(f, fit: BoxFit.cover, alignment: Alignment.topCenter, gaplessPlayback: true);
-        },
-      );
-    } else {
-      child = _badge(scheme);
-    }
-    return Container(
-      width: 44,
-      height: 58,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: scheme.outlineVariant),
-        boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 2, offset: Offset(0, 1))],
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: child,
-    );
-  }
-}
-
-/// Large primary button on the home screen (Scan / ID Card).
-class _BigAction extends StatelessWidget {
-  const _BigAction({required this.icon, required this.title, required this.subtitle, required this.onTap});
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Card(
-      color: scheme.primaryContainer,
-      margin: EdgeInsets.zero,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 40, color: scheme.onPrimaryContainer),
-              const SizedBox(height: 8),
-              Text(title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleLarge?.copyWith(color: scheme.onPrimaryContainer)),
-              const SizedBox(height: 2),
-              Text(subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: scheme.onPrimaryContainer.withValues(alpha: .8), fontSize: 13)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }
