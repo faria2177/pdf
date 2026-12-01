@@ -9,6 +9,7 @@ import '../services/theme_controller.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/lock_screen.dart';
 import '../widgets/tool_widgets.dart';
+import 'update_page.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -112,6 +113,8 @@ class SettingsPage extends StatelessWidget {
                 }
               },
             ),
+            _header(context, 'Updates'),
+            const UpdateSection(),
             _header(context, 'About'),
             ListTile(
               leading: Icon(Icons.picture_as_pdf, color: scheme.primary),

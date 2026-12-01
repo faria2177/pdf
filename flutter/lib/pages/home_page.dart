@@ -19,6 +19,8 @@ import '../scan/image_filters.dart';
 import '../scan/scan_review_page.dart';
 import '../scan/scan_service.dart';
 import '../services/thumbnail_service.dart';
+import '../services/update_service.dart';
+import 'update_page.dart';
 import 'compress_page.dart';
 import 'image_viewer_page.dart';
 import 'tools/extract_text_page.dart';
@@ -264,6 +266,7 @@ class _HomePageState extends State<HomePage> {
       final pending = IntentService.instance.takePending();
       if (pending != null && mounted) openPdfInViewer(context, pending);
       _shortcut();
+      _checkUpdate();
     });
     IntentService.instance.shortcut.addListener(_shortcut);
   }
@@ -282,6 +285,28 @@ class _HomePageState extends State<HomePage> {
         _open();
       case 'search':
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SearchPage()));
+      case 'update': // tapped the "new version" notification
+        _openUpdate();
+    }
+  }
+
+  /// New version on GitHub: shown once per version when the app opens.
+  Future<void> _checkUpdate() async {
+    await UpdateService.instance.askNotificationPermission();
+    final r = await UpdateService.instance.startupCheck();
+    if (r != null && mounted && ModalRoute.of(context)?.isCurrent == true) await showUpdateSheet(context, r);
+  }
+
+  Future<void> _openUpdate() async {
+    var r = UpdateService.instance.available.value;
+    try {
+      r ??= await UpdateService.instance.check();
+    } catch (_) {}
+    if (!mounted) return;
+    if (r != null) {
+      await showUpdateSheet(context, r);
+    } else {
+      toast(context, "You're on the latest version");
     }
   }
 
@@ -552,7 +577,10 @@ class _HomePageState extends State<HomePage> {
                 ),
                 IconButton(
                   tooltip: 'Settings',
-                  icon: const Icon(Icons.settings_outlined),
+                  icon: ValueListenableBuilder<AppRelease?>(
+                    valueListenable: UpdateService.instance.available,
+                    builder: (_, r, _) => Badge(isLabelVisible: r != null, child: const Icon(Icons.settings_outlined)),
+                  ),
                   onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsPage())),
                 ),
               ],

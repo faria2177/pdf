@@ -25,6 +25,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags + history for the release notes
 
       - uses: actions/setup-java@v4
         with:
@@ -106,9 +108,28 @@ jobs:
             ${{ env.APK32 }}
 
       - name: Publish GitHub Release
+        # The notes are what the app shows under "What's new": flutter/whats_new.md
+        # (when it changed since the last release) plus the commit titles.
         working-directory: .
         run: |
           TAG="studio-v${VER}-b${{ github.run_number }}"
-          gh release create "$TAG" "$APK" "$APK32" \
-            --title "CamStudio $TAG" \
-            --notes "Install the **arm64** APK on most phones (arm32 only for old 32-bit devices). Commit ${{ github.sha }}."
+          PREV_B=$(git tag -l 'studio-v*' | sed -n 's/.*-b\([0-9]*\)$/\1/p' | sort -n | tail -1)
+          PREV=$(git tag -l "studio-v*-b${PREV_B}" | head -1)
+          {
+            if [ -z "$PREV" ] || ! git diff --quiet "$PREV" HEAD -- flutter/whats_new.md; then
+              echo "## What's new"
+              cat flutter/whats_new.md
+              echo
+            fi
+            if [ -n "$PREV" ]; then
+              CHANGES=$(git log --no-merges --format='- %s' "$PREV"..HEAD -- flutter | head -20)
+              if [ -n "$CHANGES" ]; then
+                echo "## Changes"
+                echo "$CHANGES"
+                echo
+              fi
+            fi
+            echo "Install the **arm64** APK on most phones (arm32 only for old 32-bit devices). Commit ${{ github.sha }}."
+          } > notes.md
+          cat notes.md
+          gh release create "$TAG" "$APK" "$APK32" --title "CamStudio $TAG" --notes-file notes.md

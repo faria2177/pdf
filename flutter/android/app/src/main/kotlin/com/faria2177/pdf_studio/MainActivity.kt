@@ -28,6 +28,7 @@ class MainActivity : FlutterActivity() {
         pdfBox = PdfBoxChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         ocr = OcrChannel(flutterEngine.dartExecutor.binaryMessenger)
         SecurityChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        UpdateChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         channel = ch
         ch.setMethodCallHandler { call, result ->

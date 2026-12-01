@@ -34,8 +34,8 @@ jobs:
           rm -f test/widget_test.dart
           flutter pub get
       - name: Analyze converter
-        run: flutter analyze lib/convert lib/scan/page_tools.dart lib/services/mrz.dart lib/services/auto_title.dart lib/services/backup_service.dart lib/services/recent_store.dart lib/services/page_decor.dart lib/utils/pptx_writer.dart lib/scan/image_filters.dart lib/scan/scan_image.dart lib/editor/page_raster.dart lib/editor/text_polish.dart lib/editor/raster_edit_base.dart lib/editor/edit_text_page.dart lib/editor/smart_erase_page.dart test --no-fatal-infos
+        run: flutter analyze lib/convert lib/scan/page_tools.dart lib/services/mrz.dart lib/services/auto_title.dart lib/services/backup_service.dart lib/services/recent_store.dart lib/services/page_decor.dart lib/utils/pptx_writer.dart lib/scan/image_filters.dart lib/scan/scan_image.dart lib/editor/page_raster.dart lib/editor/text_polish.dart lib/editor/raster_edit_base.dart lib/editor/edit_text_page.dart lib/editor/smart_erase_page.dart lib/services/update_service.dart lib/pages/update_page.dart test --no-fatal-infos
       - name: Test
         env:
           EXACT_DUMP: "1"
-        run: flutter test test/exact_convert_test.dart test/page_tools_test.dart test/mrz_test.dart test/auto_title_test.dart test/backup_manifest_test.dart test/page_decor_test.dart test/pptx_writer_test.dart test/image_filters_test.dart test/scan_image_test.dart test/page_raster_test.dart --reporter expanded
+        run: flutter test test/exact_convert_test.dart test/page_tools_test.dart test/mrz_test.dart test/auto_title_test.dart test/backup_manifest_test.dart test/page_decor_test.dart test/pptx_writer_test.dart test/image_filters_test.dart test/scan_image_test.dart test/page_raster_test.dart test/update_service_test.dart --reporter expanded
