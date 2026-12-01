@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -15,6 +16,7 @@ class LamaService {
   static const _ch = MethodChannel('pdf_studio/lama');
   static const _name = 'lama_int4_int8_r4.onnx';
   static const sizeLabel = '37 MB';
+  static const _sha256 = '4e3b78a253eb4abf21896811c928ffa91214b916e5d6ced24cecdd7999b4aaa1';
   static const _urls = [
     'https://huggingface.co/othytenk/lama-int4-int8/resolve/main/lama_int4_int8_r4.onnx',
   ];
@@ -55,6 +57,9 @@ class LamaService {
           await sink.close();
         }
         if (got < 10 * 1024 * 1024 || (total > 0 && got < total)) throw Exception('Download was cut off. Try again.');
+        // only the exact model file is used
+        final digest = await sha256.bind(part.openRead()).first;
+        if (digest.toString() != _sha256) throw Exception('The downloaded model is damaged. Try again.');
         if (f.existsSync()) f.deleteSync();
         await part.rename(f.path);
         return;
@@ -68,6 +73,13 @@ class LamaService {
     }
     if (part.existsSync()) part.deleteSync();
     throw lastError ?? Exception('Download failed');
+  }
+
+  /// Frees the model's memory (about 200 MB while loaded).
+  Future<void> release() async {
+    try {
+      await _ch.invokeMethod('release');
+    } catch (_) {}
   }
 
   Future<void> delete() async {

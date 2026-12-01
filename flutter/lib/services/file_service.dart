@@ -46,8 +46,11 @@ class FileService {
 
   /// Copies an existing file (e.g. from an "Open with" intent) into the library.
   static Future<String> importPath(String path, String name) async {
-    final bytes = await File(path).readAsBytes();
-    return storeInLibrary(bytes, name);
+    // copied on disk: a big PDF is never loaded into memory just to be stored
+    final dir = await _dir('library');
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    final out = await File(path).copy(p.join(dir.path, '${stamp}_${safeName(name)}'));
+    return out.path;
   }
 
   /// Display name for a library file (strips the timestamp prefix).

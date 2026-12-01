@@ -163,8 +163,14 @@ class PageRaster {
     edits++;
     _undo.add(p);
     _redo.clear();
-    if (_undo.length > 40) {
+    // at most 40 steps and ~120 MB of undo data per page
+    var bytes = 0;
+    for (final q in _undo) {
+      bytes += q.before.length * 2;
+    }
+    while (_undo.length > 1 && (_undo.length > 40 || bytes > 120 * 1024 * 1024)) {
       final old = _undo.removeAt(0);
+      bytes -= old.before.length * 2;
       if (old.area) _baked.add(old.rect);
     }
   }

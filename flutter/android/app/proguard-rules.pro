@@ -30,3 +30,6 @@
 -keep class dev.doclens.doclens.** { *; }
 -keep class org.opencv.** { *; }
 -dontwarn org.opencv.**
+# ONNX Runtime (AI eraser): the native library calls back into these classes by name.
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**

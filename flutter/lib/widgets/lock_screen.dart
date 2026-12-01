@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -21,7 +23,35 @@ class _PinPadState extends State<PinPad> {
   String _pin = '';
   bool _wrong = false;
 
+  // after 5 wrong PINs in a row, each further try waits (30 s, 60 s, … up to 5 min)
+  static int _fails = 0;
+  static DateTime? _until;
+  Timer? _tick;
+
+  int get _wait {
+    final u = _until;
+    if (u == null) return 0;
+    final s = u.difference(DateTime.now()).inSeconds;
+    return s > 0 ? s + 1 : 0;
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  void _startTick() {
+    _tick?.cancel();
+    _tick = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return t.cancel();
+      setState(() {});
+      if (_wait == 0) t.cancel();
+    });
+  }
+
   Future<void> _tap(String d) async {
+    if (_wait > 0) return;
     if (_pin.length >= widget.length) return;
     setState(() {
       _pin += d;
@@ -32,10 +62,18 @@ class _PinPadState extends State<PinPad> {
       if (!mounted) return;
       if (!ok) {
         HapticFeedback.heavyImpact();
+        _fails++;
+        if (_fails >= 5) {
+          _until = DateTime.now().add(Duration(seconds: (30 * (1 << (_fails - 5).clamp(0, 3))).clamp(30, 300)));
+          _startTick();
+        }
         setState(() {
           _wrong = true;
           _pin = '';
         });
+      } else {
+        _fails = 0;
+        _until = null;
       }
     }
   }
@@ -90,7 +128,11 @@ class _PinPadState extends State<PinPad> {
         ),
         SizedBox(
           height: 28,
-          child: _wrong ? Center(child: Text('Wrong PIN', style: TextStyle(color: scheme.error))) : null,
+          child: _wait > 0
+              ? Center(child: Text('Too many tries. Wait $_wait s', style: TextStyle(color: scheme.error)))
+              : _wrong
+                  ? Center(child: Text('Wrong PIN', style: TextStyle(color: scheme.error)))
+                  : null,
         ),
         for (final row in const [
           ['1', '2', '3'],

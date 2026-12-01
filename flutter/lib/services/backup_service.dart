@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'app_lock.dart';
 import 'file_service.dart';
+import 'folder_lock.dart';
 import 'recent_store.dart';
 
 /// One document listed in a backup's manifest.
@@ -86,7 +87,8 @@ class BackupService {
   /// Writes the backup ZIP into the cache and returns its path.
   static Future<String> createBackup({void Function(int done, int total)? progress}) async {
     final store = RecentStore.instance;
-    final items = [for (final e in store.items) if (File(e.path).existsSync()) e];
+    // documents in a locked folder are left out unless the folder is open now
+    final items = [for (final e in FolderLock.instance.visible(store.items)) if (File(e.path).existsSync()) e];
     final dir = Directory(p.join((await getTemporaryDirectory()).path, 'backup'));
     if (dir.existsSync()) dir.deleteSync(recursive: true);
     dir.createSync(recursive: true);

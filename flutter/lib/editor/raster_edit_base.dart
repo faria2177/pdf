@@ -147,6 +147,7 @@ abstract class RasterEditState<T extends StatefulWidget> extends PdfToolState<T>
       busy ??= 'AI is analyzing';
     });
     try {
+      _evict(index);
       var r = rasters[index];
       if (r == null) {
         r = await PageRaster.render(doc!.pages[index]);
@@ -160,6 +161,13 @@ abstract class RasterEditState<T extends StatefulWidget> extends PdfToolState<T>
     } finally {
       if (mounted) setState(() => busy = null);
     }
+  }
+
+  /// Page pictures are big (~30 MB each): keep only the pages around [index]
+  /// and the ones with edits (they hold the work and the undo steps).
+  void _evict(int index) {
+    final busyPages = {for (final a in undoStack) a.page, for (final a in redoStack) a.page};
+    rasters.removeWhere((k, r) => (k - index).abs() > 1 && !busyPages.contains(k) && !r.changed);
   }
 
   Future<void> refresh() async {

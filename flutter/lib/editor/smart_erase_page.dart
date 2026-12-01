@@ -57,6 +57,12 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
     });
   }
 
+  @override
+  void dispose() {
+    LamaService.instance.release();
+    super.dispose();
+  }
+
   Future<void> _toggleAi(bool on) async {
     if (!on) {
       setState(() => _ai = false);

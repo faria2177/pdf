@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../services/file_service.dart';
@@ -59,6 +59,7 @@ class _WifiTransferPageState extends State<WifiTransferPage> {
   Future<void> _start() async {
     try {
       final ip = await _wifiIp();
+      if (!mounted) return;
       if (ip == null) {
         setState(() => _error = 'Connect the phone to Wi-Fi (or turn on its hotspot) and try again.');
         return;
@@ -71,6 +72,10 @@ class _WifiTransferPageState extends State<WifiTransferPage> {
         } catch (_) {}
       }
       if (s == null) throw Exception('Could not start the transfer server');
+      if (!mounted) {
+        await s.close(force: true);
+        return;
+      }
       _server = s;
       s.listen(_handle, onError: (_) {});
       setState(() {
@@ -92,6 +97,11 @@ class _WifiTransferPageState extends State<WifiTransferPage> {
 
   List<RecentFile> get _files => FolderLock.instance.visible(RecentStore.instance.items);
 
+  /// Download links point at ids handed out when the page was built, so a list
+  /// that changed in between (a file added or opened) never serves the wrong file.
+  final Map<String, String> _ids = {};
+  String _idFor(String path) => _ids.putIfAbsent(path, () => '${_ids.length + 1}');
+
   Future<void> _handle(HttpRequest req) async {
     final res = req.response;
     try {
@@ -108,13 +118,14 @@ class _WifiTransferPageState extends State<WifiTransferPage> {
         return;
       }
       if (rest.first == 'file' && rest.length > 1) {
-        final i = int.tryParse(rest[1]) ?? -1;
-        final files = _files;
-        if (i < 0 || i >= files.length || !File(files[i].path).existsSync()) {
+        RecentFile? f;
+        for (final e in _files) {
+          if (_ids[e.path] == rest[1]) f = e;
+        }
+        if (f == null || !File(f.path).existsSync()) {
           res.statusCode = HttpStatus.notFound;
           return;
         }
-        final f = files[i];
         final file = File(f.path);
         res.headers
           ..set('Content-Type', f.isPdf ? 'application/pdf' : 'application/octet-stream')
@@ -134,12 +145,25 @@ class _WifiTransferPageState extends State<WifiTransferPage> {
           res.write('Only PDF, pictures and Office files');
           return;
         }
-        final builder = BytesBuilder(copy: false);
-        await for (final chunk in req) {
-          builder.add(chunk);
-          if (builder.length > 300 * 1024 * 1024) throw Exception('File too large');
+        // written to a temporary file as it arrives (big files never sit in memory)
+        final tmp = File('${(await getTemporaryDirectory()).path}/wifi_${DateTime.now().microsecondsSinceEpoch}.$ext');
+        final sink = tmp.openWrite();
+        var size = 0;
+        try {
+          await for (final chunk in req) {
+            size += chunk.length;
+            if (size > 1024 * 1024 * 1024) throw Exception('File too large');
+            sink.add(chunk);
+          }
+        } finally {
+          await sink.close();
         }
-        final path = await FileService.storeInLibrary(builder.takeBytes(), name);
+        final String path;
+        try {
+          path = await FileService.importPath(tmp.path, name);
+        } finally {
+          if (tmp.existsSync()) tmp.deleteSync();
+        }
         await RecentStore.instance.add(path, name);
         _note('Received $name');
         res.write('ok');
@@ -169,7 +193,7 @@ class _WifiTransferPageState extends State<WifiTransferPage> {
     final files = _files;
     for (var i = 0; i < files.length; i++) {
       final f = files[i];
-      rows.write('<tr><td><a href="file/$i">${esc.convert(f.name)}</a></td>'
+      rows.write('<tr><td><a href="file/${_idFor(f.path)}">${esc.convert(f.name)}</a></td>'
           '<td>${esc.convert(f.folder ?? '')}</td><td class="r">${size(f.path)}</td></tr>');
     }
     return '''<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
