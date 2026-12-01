@@ -1,0 +1,24 @@
+name: LaMa model check
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Model URL
+        default: https://huggingface.co/othytenk/lama-int4-int8/resolve/main/lama_int4_int8_r4.onnx
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install onnxruntime==1.22.0 numpy pillow scipy
+      - run: sudo apt-get install -y fonts-liberation
+      - name: Download model
+        run: curl -L --fail -o model.onnx "${{ inputs.url }}" && ls -l model.onnx && sha256sum model.onnx
+      - run: python tool/lama/check.py model.onnx
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lama-check
+          path: lama_check.png
