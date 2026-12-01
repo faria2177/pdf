@@ -26,6 +26,7 @@ import 'update_page.dart';
 import 'wifi_transfer_page.dart';
 import 'compress_page.dart';
 import 'home_widgets.dart';
+import 'tool_source_page.dart';
 import '../widgets/result_actions.dart' show formatBytes;
 import 'image_viewer_page.dart';
 import 'tools/extract_text_page.dart';
@@ -354,35 +355,11 @@ class _HomePageState extends State<HomePage> {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ViewerPage(path: f.path, name: f.name)));
   }
 
-  Future<void> _organize() async {
-    final f = await FileService.pickPdf();
-    if (f == null || !mounted) return;
-    await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => OrganizePage(sources: [f], title: 'Organize pages', outputName: f.name),
-    ));
-  }
-
-  Future<void> _combine() async {
-    final files = await FileService.pickPdfsOrImages();
-    if (files.isEmpty || !mounted) return;
-    await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => OrganizePage(sources: files, title: 'Combine files', outputName: 'Combined.pdf'),
-    ));
-  }
-
   Future<void> _images() async {
     final files = await FileService.pickImages();
     if (files.isEmpty || !mounted) return;
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => OrganizePage(sources: files, title: 'Images to PDF', outputName: 'Images.pdf'),
-    ));
-  }
-
-  Future<void> _split({required bool extract}) async {
-    final f = await FileService.pickPdf();
-    if (f == null || !mounted) return;
-    await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => SplitPage(path: f.path, name: f.name, extractMode: extract),
     ));
   }
 
@@ -441,6 +418,24 @@ class _HomePageState extends State<HomePage> {
 
   void _push(Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 
+  /// Opens a tool through its start page (Scan / Gallery / Device / this app).
+  void _source(IconData icon, String title, String description,
+          Future<void> Function(BuildContext, List<PickedFile>) open, {bool multi = false}) =>
+      _push(ToolSourcePage(
+          spec: ToolSpec(title: title, description: description, icon: icon, open: open, multi: multi)));
+
+  /// Runs the Tools tab entry called [title].
+  void _toolNamed(String title) {
+    for (final sec in _toolSections()) {
+      for (final t in sec.tools) {
+        if (t.title == title) return t.onTap();
+      }
+    }
+  }
+
+  Future<void> _pushIn(BuildContext ctx, Widget page) =>
+      Navigator.of(ctx).push(MaterialPageRoute<void>(builder: (_) => page));
+
   /// Every tool of the app, grouped like the Tools tab shows them.
   List<ToolSection> _toolSections() {
     void go(Widget Function(String, String) page) => _pickThen(page);
@@ -448,8 +443,8 @@ class _HomePageState extends State<HomePage> {
       ToolSection('Scan', [
         HomeTool(Icons.document_scanner_outlined, 'Smart Scan', _scan),
         HomeTool(Icons.badge_outlined, 'ID Cards', _idCard, tone: 1),
-        HomeTool(Icons.text_fields, 'Extract Text', () => go((p, n) => ExtractTextPage(path: p, name: n))),
-        HomeTool(Icons.find_in_page_outlined, 'OCR PDF', () => go((p, n) => OcrPage(path: p, name: n)), tone: 1),
+        HomeTool(Icons.text_fields, 'Extract Text', () => _source(Icons.text_fields, 'Extract Text', 'Pull every word out of a document as editable, copyable text.', (ctx, f) => _pushIn(ctx, ExtractTextPage(path: f.first.path, name: f.first.name)))),
+        HomeTool(Icons.find_in_page_outlined, 'OCR PDF', () => _source(Icons.find_in_page_outlined, 'OCR PDF', 'Make a scanned PDF searchable — recognise its text and keep it on the page.', (ctx, f) => _pushIn(ctx, OcrPage(path: f.first.path, name: f.first.name))), tone: 1),
       ]),
       ToolSection('Import', [
         HomeTool(Icons.image_outlined, 'Import Images', _images),
@@ -457,36 +452,36 @@ class _HomePageState extends State<HomePage> {
         HomeTool(Icons.wifi_tethering, 'Wi-Fi Transfer', () => _push(const WifiTransferPage()), tone: 2),
       ]),
       ToolSection('Convert', [
-        HomeTool(Icons.description_outlined, 'To Word', () => go((p, n) => PdfToWordPage(path: p, name: n))),
-        HomeTool(Icons.table_chart_outlined, 'To Excel', () => go((p, n) => PdfToExcelPage(path: p, name: n)), tone: 1),
-        HomeTool(Icons.slideshow_outlined, 'To PPT', () => go((p, n) => ExportPage(path: p, name: n, kind: ExportKind.pptx)),
+        HomeTool(Icons.description_outlined, 'To Word', () => _source(Icons.description_outlined, 'To Word', 'Convert PDF to an editable Word document, keeping the layout as close as possible.', (ctx, f) => _pushIn(ctx, PdfToWordPage(path: f.first.path, name: f.first.name)))),
+        HomeTool(Icons.table_chart_outlined, 'To Excel', () => _source(Icons.table_chart_outlined, 'To Excel', 'Turn tables in a PDF into an Excel sheet you can sort and calculate with.', (ctx, f) => _pushIn(ctx, PdfToExcelPage(path: f.first.path, name: f.first.name))), tone: 1),
+        HomeTool(Icons.slideshow_outlined, 'To PPT', () => _source(Icons.slideshow_outlined, 'To PPT', 'Turn every page into a PowerPoint slide.', (ctx, f) => _pushIn(ctx, ExportPage(path: f.first.path, name: f.first.name, kind: ExportKind.pptx))),
             tone: 2),
-        HomeTool(Icons.photo_library_outlined, 'PDF to Images', () => go((p, n) => PdfToImagesPage(path: p, name: n))),
+        HomeTool(Icons.photo_library_outlined, 'PDF to Images', () => _source(Icons.photo_library_outlined, 'PDF to Images', 'Save each page as a high-quality picture.', (ctx, f) => _pushIn(ctx, PdfToImagesPage(path: f.first.path, name: f.first.name)))),
         HomeTool(Icons.view_day_outlined, 'PDF to Long',
             () => go((p, n) => ExportPage(path: p, name: n, kind: ExportKind.longImage)),
             tone: 1),
         HomeTool(Icons.collections_outlined, 'Images to PDF', _images, tone: 2),
       ]),
       ToolSection('Edit', [
-        HomeTool(Icons.draw_outlined, 'Sign', () => go((p, n) => PdfEditorPage(path: p, name: n, mode: EditorMode.sign))),
-        HomeTool(Icons.edit_document, 'Edit PDF', () => go((p, n) => PdfEditorPage(path: p, name: n)), tone: 1),
-        HomeTool(Icons.text_snippet_outlined, 'Edit Text', () => go((p, n) => EditTextPage(path: p, name: n)), tone: 2),
-        HomeTool(Icons.auto_fix_high_outlined, 'Smart Erase', () => go((p, n) => SmartErasePage(path: p, name: n))),
-        HomeTool(Icons.crop, 'Crop', () => go((p, n) => CropPdfPage(path: p, name: n)), tone: 1),
+        HomeTool(Icons.draw_outlined, 'Sign', () => _source(Icons.draw_outlined, 'Sign', 'Add your signature — draw it, type it or take it from a photo.', (ctx, f) => _pushIn(ctx, PdfEditorPage(path: f.first.path, name: f.first.name, mode: EditorMode.sign)))),
+        HomeTool(Icons.edit_document, 'Edit PDF', () => _source(Icons.edit_document, 'Edit PDF', 'Add text, pictures, shapes and highlights anywhere on the page.', (ctx, f) => _pushIn(ctx, PdfEditorPage(path: f.first.path, name: f.first.name))), tone: 1),
+        HomeTool(Icons.text_snippet_outlined, 'Edit Text', () => _source(Icons.text_snippet_outlined, 'Edit Text', 'Change words in a document while keeping the original font look.', (ctx, f) => _pushIn(ctx, EditTextPage(path: f.first.path, name: f.first.name))), tone: 2),
+        HomeTool(Icons.auto_fix_high_outlined, 'Smart Erase', () => _source(Icons.auto_fix_high_outlined, 'Smart Erase', 'Wipe out text, marks or stains — AI fills the background.', (ctx, f) => _pushIn(ctx, SmartErasePage(path: f.first.path, name: f.first.name)))),
+        HomeTool(Icons.crop, 'Crop', () => _source(Icons.crop, 'Crop', 'Trim the edges of pages to keep only what you need.', (ctx, f) => _pushIn(ctx, CropPdfPage(path: f.first.path, name: f.first.name))), tone: 1),
         HomeTool(Icons.branding_watermark_outlined, 'Add Watermark',
-            () => go((p, n) => PageNumbersPage(path: p, name: n, watermarkFirst: true)),
+            () => _source(Icons.branding_watermark_outlined, 'Add Watermark', 'Put your own text mark across every page.', (ctx, f) => _pushIn(ctx, PageNumbersPage(path: f.first.path, name: f.first.name, watermarkFirst: true))),
             tone: 2),
-        HomeTool(Icons.approval_outlined, 'Stamp', () => go((p, n) => PdfEditorPage(path: p, name: n, mode: EditorMode.stamp))),
-        HomeTool(Icons.format_list_numbered, 'Page Numbers', () => go((p, n) => PageNumbersPage(path: p, name: n)), tone: 1),
+        HomeTool(Icons.approval_outlined, 'Stamp', () => _source(Icons.approval_outlined, 'Stamp', 'Place an approved, paid, draft or custom stamp on pages.', (ctx, f) => _pushIn(ctx, PdfEditorPage(path: f.first.path, name: f.first.name, mode: EditorMode.stamp)))),
+        HomeTool(Icons.format_list_numbered, 'Page Numbers', () => _source(Icons.format_list_numbered, 'Page Numbers', 'Number every page in the style and position you like.', (ctx, f) => _pushIn(ctx, PageNumbersPage(path: f.first.path, name: f.first.name))), tone: 1),
         HomeTool(Icons.edit_note, 'Fill Form', () => go((p, n) => FillFormPage(path: p, name: n)), tone: 2),
-        HomeTool(Icons.format_color_fill, 'Redact', () => go((p, n) => RedactPage(path: p, name: n))),
-        HomeTool(Icons.merge_type, 'Merge Files', _combine, tone: 1),
-        HomeTool(Icons.call_split, 'Split PDF', () => _split(extract: false), tone: 2),
-        HomeTool(Icons.content_cut, 'Extract PDF Pages', () => _split(extract: true)),
-        HomeTool(Icons.swap_vert, 'Reorder Pages', _organize, tone: 1),
-        HomeTool(Icons.lock_outline, 'Lock', () => go((p, n) => ProtectPage(path: p, name: n)), tone: 2),
-        HomeTool(Icons.lock_open, 'Unlock', () => go((p, n) => UnlockPage(path: p, name: n))),
-        HomeTool(Icons.compress, 'Compress', () => go((p, n) => CompressPage(path: p, name: n)), tone: 1),
+        HomeTool(Icons.format_color_fill, 'Redact', () => _source(Icons.format_color_fill, 'Redact', 'Black out private information for good.', (ctx, f) => _pushIn(ctx, RedactPage(path: f.first.path, name: f.first.name)))),
+        HomeTool(Icons.merge_type, 'Merge Files', () => _source(Icons.merge_type, 'Merge Files', 'Combine several PDFs and pictures into one document.', (ctx, f) => _pushIn(ctx, OrganizePage(sources: f, title: 'Combine files', outputName: 'Combined.pdf')), multi: true), tone: 1),
+        HomeTool(Icons.call_split, 'Split PDF', () => _source(Icons.call_split, 'Split PDF', 'Break a document into several smaller PDFs.', (ctx, f) => _pushIn(ctx, SplitPage(path: f.first.path, name: f.first.name, extractMode: false))), tone: 2),
+        HomeTool(Icons.content_cut, 'Extract PDF Pages', () => _source(Icons.content_cut, 'Extract PDF Pages', 'Pick pages and save them as a new PDF.', (ctx, f) => _pushIn(ctx, SplitPage(path: f.first.path, name: f.first.name, extractMode: true)))),
+        HomeTool(Icons.swap_vert, 'Reorder Pages', () => _source(Icons.swap_vert, 'Reorder Pages', 'Drag pages into a new order, rotate or remove them.', (ctx, f) => _pushIn(ctx, OrganizePage(sources: [f.first], title: 'Organize pages', outputName: f.first.name))), tone: 1),
+        HomeTool(Icons.lock_outline, 'Lock', () => _source(Icons.lock_outline, 'Lock', 'Protect a PDF with a password.', (ctx, f) => _pushIn(ctx, ProtectPage(path: f.first.path, name: f.first.name))), tone: 2),
+        HomeTool(Icons.lock_open, 'Unlock', () => _source(Icons.lock_open, 'Unlock', 'Remove the password from a PDF you can open.', (ctx, f) => _pushIn(ctx, UnlockPage(path: f.first.path, name: f.first.name)))),
+        HomeTool(Icons.compress, 'Compress', () => _source(Icons.compress, 'Compress', 'Make a PDF smaller so it is easier to share.', (ctx, f) => _pushIn(ctx, CompressPage(path: f.first.path, name: f.first.name))), tone: 1),
       ]),
       ToolSection('Utilities', [
         HomeTool(Icons.photo_size_select_large, 'Resize Image', _resizeImages),
@@ -671,8 +666,8 @@ class _HomePageState extends State<HomePage> {
       HomeTool(Icons.image_outlined, 'Import Images', _images, tone: 2),
       HomeTool(Icons.drive_folder_upload_outlined, 'Import Files', _open),
       HomeTool(Icons.badge_outlined, 'ID Cards', _idCard, tone: 1),
-      HomeTool(Icons.text_fields, 'Extract Text', () => _pickThen((p, n) => ExtractTextPage(path: p, name: n)), tone: 2),
-      HomeTool(Icons.edit_document, 'Edit PDF', () => _pickThen((p, n) => PdfEditorPage(path: p, name: n))),
+      HomeTool(Icons.text_fields, 'Extract Text', () => _toolNamed('Extract Text'), tone: 2),
+      HomeTool(Icons.edit_document, 'Edit PDF', () => _toolNamed('Edit PDF')),
       HomeTool(Icons.grid_view_rounded, 'All', () => _goTab(2), tone: 1),
     ];
     return SafeArea(
@@ -1005,8 +1000,6 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-
-
   // ---------------------------------------------------------------- recent item actions
 
   void _recentActions(RecentFile r) {
@@ -1300,6 +1293,5 @@ class _HomePageState extends State<HomePage> {
     await RecentStore.instance.remove(r);
     if (mounted) toast(context, 'Deleted ${r.name}');
   }
-
 
 }

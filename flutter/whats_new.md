@@ -1,5 +1,4 @@
-- **নতুন ইন্টারফেস:** নিচে চারটা ট্যাব — Home, Files, Tools, Setting
-- **Home:** সার্চ, এক ট্যাপে ৮টা টুল (Smart Scan, PDF Tools, Import, ID Cards, Extract Text, Edit PDF, All), Recents তালিকা; সবচেয়ে নতুন ডকুমেন্টের নিচে Share / Tools / View বাটন
-- **Files:** কতটা জায়গা লাগছে, Import Files / Import Images / Create Folder, ফোল্ডার তালিকা, "All ▾" দিয়ে ফোল্ডার বা ট্যাগ বাছাই, সাজানো (তারিখ, নাম, সাইজ), গ্রিড/লিস্ট, একসাথে অনেক বাছাই
-- **Tools:** What's New, অ্যাপের সব টুল Scan / Import / Convert / Edit / Utilities ভাগে; উপরের ট্যাবে চাপলে সেই ভাগে চলে যায়, টুল খোঁজাও যায়
-- **গোল Scan আর Id Card বাটন** Home আর Files-এ ডান দিকে নিচে
+- **টুল খোলার নতুন পাতা:** Extract Text, OCR PDF, To Word, To Excel, To PPT, PDF to Images, Sign, Edit PDF, Edit Text, Smart Erase, Crop, Add Watermark, Stamp, Page Numbers, Redact, Merge Files, Split PDF, Extract PDF Pages, Reorder Pages, Lock, Unlock, Compress — যেকোনোটা খুললে প্রথমে টুলের নাম, কী করে তা, আর ডান দিকে ছবি
+- **Create or Import:** Scan (ক্যামেরা), Gallery (ছবি), Device (ফাইল) — স্ক্যান বা ছবি নিজে থেকেই PDF হয়ে টুলে খোলে
+- **Select from This App:** অ্যাপে থাকা ডকুমেন্ট থেকে সরাসরি বাছাই; যে ফাইল টুলে চলে না সেটা ঝাপসা দেখায়
+- **Merge Files:** তালিকা থেকে কয়েকটা বাছাই করে নিচের বাটনে একসাথে জোড়া লাগানো যায়
