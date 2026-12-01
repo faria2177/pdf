@@ -489,8 +489,9 @@ _Glyph _erode(_Glyph g) {
 _Glyph _firm(_Glyph g) {
   final a = Uint8List(g.alpha.length);
   for (var i = 0; i < a.length; i++) {
-    final v = ((g.alpha[i] / 255 - .12) / .58).clamp(0.0, 1.0);
-    a[i] = (v * v * (3 - 2 * v) * 255).round();
+    // gentle: lifts the grey cores, leaves the edges soft
+    final v = ((g.alpha[i] / 255 - .04) / .8).clamp(0.0, 1.0);
+    a[i] = ((v * .5 + v * v * (3 - 2 * v) * .5) * 255).round();
   }
   return _Glyph(g.w, g.h, a);
 }
@@ -502,7 +503,7 @@ _Glyph _matchWeight(_Glyph g, double target, double source) {
   final s = source;
   if (s <= 0) return g;
   final d = target - s;
-  if (d >= .8) return _dilate(g, d.round().clamp(1, 6));
+  if (d >= 1) return _dilate(g, (d * .7).round().clamp(1, 5));
   if (d <= -.8 && s > 2) return _erode(g);
   return g;
 }
@@ -652,7 +653,8 @@ Future<(List<Rect?>, Rect)> rewriteLine(
       if (best != null) {
         final src = _cut(r, best.chars[bestI]!, best.band, inkLum, skip: best.under);
         final k = targetH / (best.band.$2 - best.band.$1);
-        g = _firm(_matchWeight(_scale(src, k), targetStroke, lineStroke(r, best, inkLum) * k));
+        final scaled = _matchWeight(_scale(src, k), targetStroke, lineStroke(r, best, inkLum) * k);
+        g = (k - 1).abs() < .04 ? scaled : _firm(scaled);
       }
     }
     if (g == null) {
