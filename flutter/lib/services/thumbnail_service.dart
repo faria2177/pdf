@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -27,12 +28,52 @@ class ThumbnailService {
     return '${path.hashCode.toUnsigned(32).toRadixString(16)}_$stamp.png';
   }
 
+  /// At most two PDFs are opened for thumbnails at the same time, so a long
+  /// Recent list with big files doesn't open dozens of documents at once.
+  static int _running = 0;
+  static final _waiting = <void Function()>[];
+
+  static Future<void> _slot() async {
+    if (_running < 2) {
+      _running++;
+      return;
+    }
+    final c = Completer<void>();
+    _waiting.add(c.complete);
+    await c.future;
+  }
+
+  static void _release() {
+    if (_waiting.isNotEmpty) {
+      _waiting.removeAt(0)();
+    } else {
+      _running--;
+    }
+  }
+
   static Future<File?> thumbnailFor(String path, {int width = 180}) {
     return _pending.putIfAbsent(path, () async {
       try {
         final dir = await _cacheDir();
         final out = File(p.join(dir.path, _key(path)));
         if (out.existsSync()) return out;
+        await _slot();
+        try {
+          if (out.existsSync()) return out;
+          return await _render(path, out, width);
+        } finally {
+          _release();
+        }
+      } catch (_) {
+        return null;
+      } finally {
+        // Let a later call retry (e.g. after rename) instead of caching failures forever.
+        Future.delayed(const Duration(seconds: 1), () => _pending.remove(path));
+      }
+    });
+  }
+
+  static Future<File?> _render(String path, File out, int width) async {
         final doc = await PdfDocument.openFile(path); // no password provider: protected files fail
         try {
           _rememberCount(path, doc.pages.length);
@@ -60,13 +101,6 @@ class ThumbnailService {
         } finally {
           await doc.dispose();
         }
-      } catch (_) {
-        return null;
-      } finally {
-        // Let a later call retry (e.g. after rename) instead of caching failures forever.
-        Future.delayed(const Duration(seconds: 1), () => _pending.remove(path));
-      }
-    });
   }
 
   static final _counts = <String, int>{};

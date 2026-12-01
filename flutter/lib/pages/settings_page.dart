@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/app_lock.dart';
 import '../services/backup_service.dart';
+import '../services/crash_log.dart';
 import '../services/file_service.dart';
 import '../services/recent_store.dart';
 import '../services/text_index.dart';
@@ -9,8 +10,10 @@ import '../services/theme_controller.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/lock_screen.dart';
 import '../widgets/tool_widgets.dart';
+import 'error_log_page.dart';
 import 'reminders_page.dart';
 import 'update_page.dart';
+import 'wifi_transfer_page.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -108,6 +111,12 @@ class SettingsPage extends StatelessWidget {
               subtitle: const Text('Pick a CamStudio backup ZIP. Documents you already have are skipped.'),
               onTap: () => _restore(context),
             ),
+            ListTile(
+              leading: const Icon(Icons.wifi_tethering),
+              title: const Text('Wi-Fi transfer'),
+              subtitle: const Text('Send documents to a computer, or receive files from it, in its web browser'),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WifiTransferPage())),
+            ),
             _header(context, 'Storage'),
             ListTile(
               leading: const Icon(Icons.history),
@@ -123,6 +132,15 @@ class SettingsPage extends StatelessWidget {
             ),
             _header(context, 'Updates'),
             const UpdateSection(),
+            ValueListenableBuilder<int>(
+              valueListenable: CrashLog.instance.unseen,
+              builder: (context, n, _) => ListTile(
+                leading: Badge(isLabelVisible: n > 0, label: Text('$n'), child: const Icon(Icons.bug_report_outlined)),
+                title: const Text('Error log'),
+                subtitle: const Text('Errors and crashes kept on the phone, to share when something goes wrong'),
+                onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ErrorLogPage())),
+              ),
+            ),
             _header(context, 'About'),
             ListTile(
               leading: Icon(Icons.picture_as_pdf, color: scheme.primary),

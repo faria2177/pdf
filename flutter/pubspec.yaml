@@ -1,7 +1,7 @@
 name: pdf_studio
 description: "PDF Studio — a native Flutter PDF reader and page organizer inspired by PdfCraft."
 publish_to: 'none'
-version: 1.16.0+33
+version: 1.17.0+34
 
 environment:
   sdk: ^3.14.0

@@ -23,6 +23,7 @@ import '../services/folder_lock.dart';
 import '../services/update_service.dart';
 import 'reminders_page.dart';
 import 'update_page.dart';
+import 'wifi_transfer_page.dart';
 import 'compress_page.dart';
 import 'image_viewer_page.dart';
 import 'tools/extract_text_page.dart';
@@ -507,6 +508,8 @@ class _HomePageState extends State<HomePage> {
           _Tool(Icons.lock_open, 'Remove password', '', () => go((p, n) => UnlockPage(path: p, name: n))),
           _Tool(Icons.content_cut, 'Extract pages', '', () => _split(extract: true)),
           _Tool(Icons.photo_size_select_large, 'Resize image', '', _resizeImages),
+          _Tool(Icons.wifi_tethering, 'Wi-Fi transfer', '',
+              () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WifiTransferPage()))),
         ]
       ),
     ];

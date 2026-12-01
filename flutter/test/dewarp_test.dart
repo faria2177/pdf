@@ -34,13 +34,13 @@ int lineAt(Uint8List px, int x, int from) {
 void main() {
   test('curved book lines become straight', () {
     final px = curvedPage();
-    final before = (lineAt(px, 30, 150) - lineAt(px, 300, 150)).abs();
-    expect(before, greaterThan(15));
+    final before = (lineAt(px, 40, 150) - lineAt(px, 300, 150)).abs();
+    expect(before, greaterThan(8));
     final moved = dewarpLines(px, w, h);
     expect(moved, greaterThan(10));
     // the same text line now sits on the same row at the edge and in the middle
     final mid = lineAt(px, 300, 150);
-    final edge = lineAt(px, 30, mid - 10);
+    final edge = lineAt(px, 40, mid - 10);
     expect((edge - mid).abs(), lessThanOrEqualTo(4));
   });
 

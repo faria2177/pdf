@@ -23,6 +23,11 @@ class MainActivity : FlutterActivity() {
     private var initialConsumed = false
     private val io = Executors.newSingleThreadExecutor()
 
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        CrashLogger.install(this)
+        super.onCreate(savedInstanceState)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         pdfBox = PdfBoxChannel(this, flutterEngine.dartExecutor.binaryMessenger)

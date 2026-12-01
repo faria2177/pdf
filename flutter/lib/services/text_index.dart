@@ -102,6 +102,8 @@ class TextIndex extends ChangeNotifier {
     try {
       final out = <String>[];
       for (final page in doc.pages) {
+        // big documents: let the UI breathe between pages
+        if (out.length % 8 == 7) await Future<void>.delayed(Duration.zero);
         try {
           final t = await page.loadText();
           out.add(t?.fullText ?? '');
