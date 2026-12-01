@@ -118,7 +118,8 @@ class UpdateService {
     final t = prefs.getInt('update_last');
     if (t != null) lastCheck = DateTime.fromMillisecondsSinceEpoch(t);
     try {
-      await _ch.invokeMethod('schedule', {'on': autoCheck.value});
+      // the job also posts document expiry reminders, so it always runs
+      await _ch.invokeMethod('schedule', {'on': true});
     } catch (_) {}
   }
 
@@ -128,7 +129,6 @@ class UpdateService {
     await prefs.setBool('update_auto', on);
     try {
       if (on) await _ch.invokeMethod('askNotificationPermission');
-      await _ch.invokeMethod('schedule', {'on': on});
     } catch (_) {}
   }
 
@@ -151,7 +151,7 @@ class UpdateService {
         ..set('User-Agent', 'CamStudio');
       final res = await req.close().timeout(const Duration(seconds: 30));
       final body = await res.transform(utf8.decoder).join();
-      if (res.statusCode != 200) throw Exception('GitHub answered ${res.statusCode}. Try again later.');
+      if (res.statusCode != 200) throw Exception('Update server answered ${res.statusCode}. Try again later.');
       releases = parseReleases(body);
     } on SocketException {
       throw Exception('No internet connection');

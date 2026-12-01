@@ -268,9 +268,12 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
       spine = w ~/ 2;
     }
     final x = spine;
-    final paths = await withProgress(context, 'Splitting…', () async {
+    final paths = await withProgress(context, 'Splitting and flattening pages…', () async {
       final (l, lw, r, rw) = splitAt(rgba, w, h, x);
-      return [await _writeJpeg(l, lw, h, s.path, 'L'), await _writeJpeg(r, rw, h, s.path, 'R')];
+      // each half: fingers at the edges out, curved lines near the spine straightened
+      final lf = await compute(_bookPageJob, (l, lw, h));
+      final rf = await compute(_bookPageJob, (r, rw, h));
+      return [await _writeJpeg(lf, lw, h, s.path, 'L'), await _writeJpeg(rf, rw, h, s.path, 'R')];
     });
     if (paths == null || !mounted) return;
     final at = _pages.indexOf(s);
@@ -286,6 +289,29 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
   }
 
   /// Paints over fingers/thumbs holding the page at its edges.
+  /// Straightens text lines that bend near a book's spine.
+  Future<void> _dewarp() async {
+    final s = _current;
+    if (s == null) return;
+    final out = await withProgress(context, 'Straightening lines…', () async {
+      final (rgba, w, h) = await _pixels(s);
+      final (moved, fixed) = await compute(_dewarpJob, (rgba, w, h));
+      if (moved == 0) return null;
+      return await _writeJpeg(fixed, w, h, s.path, 'D');
+    });
+    if (!mounted) return;
+    if (out == null) {
+      toast(context, 'Lines are already straight');
+      return;
+    }
+    s.path = out;
+    s.turns = 0;
+    s.crop = const Rect.fromLTWH(0, 0, 1, 1);
+    s.quad = null;
+    _edited(s);
+    toast(context, 'Curved lines straightened');
+  }
+
   Future<void> _removeFingers() async {
     final s = _current;
     if (s == null) return;
@@ -828,6 +854,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
                           _tool(Icons.rotate_right, 'Right', () => _rotate(1)),
                           _tool(Icons.menu_book_outlined, 'Book', _splitBook),
                           _tool(Icons.back_hand_outlined, 'Fingers', _removeFingers),
+                          _tool(Icons.waves, 'Curves', _dewarp),
                           _tool(Icons.swap_vert, 'Reorder', _reorder),
                           _tool(Icons.delete_outline, 'Delete', _delete),
                         ],
@@ -842,6 +869,18 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
 }
 
 int? _spineJob((Uint8List, int, int) a) => findSpine(a.$1, a.$2, a.$3);
+
+(int, Uint8List) _dewarpJob((Uint8List, int, int) a) {
+  final copy = Uint8List.fromList(a.$1);
+  return (dewarpLines(copy, a.$2, a.$3), copy);
+}
+
+Uint8List _bookPageJob((Uint8List, int, int) a) {
+  final copy = Uint8List.fromList(a.$1);
+  removeFingers(copy, a.$2, a.$3);
+  dewarpLines(copy, a.$2, a.$3);
+  return copy;
+}
 
 (int, Uint8List) _fingerJob((Uint8List, int, int) a) {
   final copy = Uint8List.fromList(a.$1);

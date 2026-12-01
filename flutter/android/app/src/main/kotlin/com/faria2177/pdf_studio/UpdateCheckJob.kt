@@ -2,13 +2,17 @@ package com.faria2177.pdf_studio
 
 import android.app.job.JobParameters
 import android.app.job.JobService
+import android.content.Context
 import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Calendar
 
 /**
- * Background update check: asks GitHub for the newest "studio-v…-bN" release and,
- * if N is newer than the installed build and not announced yet, posts a notification.
+ * Background job (about twice a day):
+ *  - document expiry reminders: 30 days, 7 days, 1 day before and on the day
+ *  - update check: the newest "studio-v…-bN" release; if N is newer than the
+ *    installed build and not announced yet, posts a notification
  */
 class UpdateCheckJob : JobService() {
     @Volatile private var thread: Thread? = null
@@ -16,7 +20,12 @@ class UpdateCheckJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         thread = Thread {
             try {
-                check()
+                reminders()
+            } catch (_: Exception) {
+            }
+            try {
+                val flutter = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                if (flutter.getBoolean("flutter.update_auto", true)) check()
             } catch (_: Exception) {
             }
             jobFinished(params, false)
@@ -27,6 +36,46 @@ class UpdateCheckJob : JobService() {
     override fun onStopJob(params: JobParameters): Boolean {
         thread?.interrupt()
         return true
+    }
+
+    private fun reminders() {
+        val flutter = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val raw = flutter.getString("flutter.expiry_reminders", null) ?: return
+        val arr = JSONArray(raw)
+        val today = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val seen = getSharedPreferences("camstudio_reminders", Context.MODE_PRIVATE)
+        val edit = seen.edit()
+        for (i in 0 until arr.length()) {
+            val r = arr.getJSONObject(i)
+            val parts = r.optString("date").split("-")
+            if (parts.size != 3) continue
+            val due = Calendar.getInstance().apply {
+                clear(); set(parts[0].toInt(), parts[1].toInt() - 1, parts[2].toInt())
+            }.timeInMillis
+            val days = Math.round((due - today) / 86400000.0).toInt()
+            // stages: 30 / 7 / 1 / 0 days left; each announced once
+            val stage = when {
+                days < -1 -> continue
+                days <= 0 -> 0
+                days <= 1 -> 1
+                days <= 7 -> 7
+                days <= 30 -> 30
+                else -> continue
+            }
+            val key = r.optString("path") + "|" + r.optString("date")
+            if (seen.getInt(key, 999) <= stage) continue
+            val name = r.optString("name").removeSuffix(".pdf")
+            val text = when (stage) {
+                0 -> "$name expires today."
+                1 -> "$name expires tomorrow."
+                else -> "$name expires in $days days (${r.optString("date")})."
+            }
+            UpdateChannel.notify(this, "Document expiring", text, 8000 + (key.hashCode() and 0xfff), "reminders")
+            edit.putInt(key, stage)
+        }
+        edit.apply()
     }
 
     private fun check() {

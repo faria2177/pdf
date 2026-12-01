@@ -8,6 +8,8 @@ import 'services/intent_service.dart';
 import 'services/recent_store.dart';
 import 'services/text_index.dart';
 import 'services/theme_controller.dart';
+import 'services/expiry_service.dart';
+import 'services/folder_lock.dart';
 import 'services/update_service.dart';
 
 Future<void> main() async {
@@ -18,6 +20,8 @@ Future<void> main() async {
   await TextIndex.instance.load();
   await AppLock.instance.load();
   await UpdateService.instance.load();
+  await ExpiryService.instance.load();
+  await FolderLock.instance.load();
   runApp(const PdfStudioApp());
 }
 

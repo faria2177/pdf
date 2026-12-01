@@ -115,3 +115,44 @@ Future<void> copyText(BuildContext context, String text) async {
   await Clipboard.setData(ClipboardData(text: text));
   if (context.mounted) toast(context, 'Copied');
 }
+
+/// Asks for a 4–8 digit PIN (hidden digits).
+Future<String?> askPin(BuildContext context, {required String title, String? message, String okLabel = 'OK'}) {
+  final controller = TextEditingController();
+  return showDialog<String?>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) {
+        final ok = RegExp(r'^\d{4,8}$').hasMatch(controller.text);
+        return AlertDialog(
+          title: Text(title),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (message != null) Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(message)),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                obscureText: true,
+                maxLength: 8,
+                keyboardType: TextInputType.number,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 22, letterSpacing: 8),
+                decoration: const InputDecoration(hintText: 'PIN', border: OutlineInputBorder(), counterText: ''),
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (v) {
+                  if (RegExp(r'^\d{4,8}$').hasMatch(v)) Navigator.of(context).pop(v);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(context).pop(null), child: const Text('Cancel')),
+            FilledButton(onPressed: ok ? () => Navigator.of(context).pop(controller.text) : null, child: Text(okLabel)),
+          ],
+        );
+      },
+    ),
+  );
+}

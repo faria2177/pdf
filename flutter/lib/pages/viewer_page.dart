@@ -32,12 +32,15 @@ const _invertColors = ColorFilter.matrix([
 ]);
 
 class ViewerPage extends StatefulWidget {
-  const ViewerPage({required this.path, required this.name, this.initialPage = 0, super.key});
+  const ViewerPage({required this.path, required this.name, this.initialPage = 0, this.initialQuery, super.key});
 
   final String path;
   final String name;
   /// Page to open at (1-based); 0 = where the reader left off last time.
   final int initialPage;
+
+  /// Opened from search: these words are highlighted on the page.
+  final String? initialQuery;
 
   @override
   State<ViewerPage> createState() => _ViewerPageState();
@@ -552,6 +555,14 @@ class _ViewerPageState extends State<ViewerPage> {
               }
               if (start > 1) {
                 await controller.goToPage(pageNumber: start.clamp(1, document.pages.length), anchor: PdfPageAnchor.top);
+              }
+              final q = widget.initialQuery?.trim() ?? '';
+              if (q.isNotEmpty && mounted) {
+                setState(() {
+                  _searching = true;
+                  _searchController.text = q;
+                });
+                searcher.startTextSearch(q, caseInsensitive: true, goToFirstMatch: false);
               }
               if (resumed && mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(

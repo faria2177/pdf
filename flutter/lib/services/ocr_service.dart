@@ -46,6 +46,14 @@ enum OcrModel {
   final String repo;
 }
 
+/// A recognised line or word with its box in image pixels.
+class OcrBox {
+  const OcrBox(this.text, this.rect, this.confidence);
+  final String text;
+  final ui.Rect rect;
+  final double confidence;
+}
+
 class OcrPageText {
   const OcrPageText(this.text, this.confidence);
   final String text;
@@ -209,6 +217,38 @@ class OcrService {
       throw Exception(e.message ?? e.code);
     } finally {
       _onProgress = null;
+    }
+  }
+
+  /// Lines (or words with [words]) of one image with their pixel boxes.
+  static Future<List<OcrBox>> boxes({
+    required String image,
+    required List<String> languages,
+    required OcrModel model,
+    bool words = false,
+    int dpi = 300,
+  }) async {
+    _ensureHandler();
+    try {
+      final r = await _channel.invokeMethod<List>('ocrBoxes', {
+        'dataPath': await _dataPath(model),
+        'lang': languages.join('+'),
+        'image': image,
+        'level': words ? 'word' : 'line',
+        'dpi': dpi,
+      });
+      return [
+        for (final e in r ?? const [])
+          if (e is Map)
+            OcrBox(
+              '${e['text']}',
+              ui.Rect.fromLTRB((e['l'] as num).toDouble(), (e['t'] as num).toDouble(), (e['r'] as num).toDouble(),
+                  (e['b'] as num).toDouble()),
+              (e['conf'] as num?)?.toDouble() ?? 0,
+            ),
+      ];
+    } on PlatformException catch (e) {
+      throw Exception(e.message ?? e.code);
     }
   }
 

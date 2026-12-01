@@ -223,3 +223,147 @@ Uint8List _dilate(Uint8List m, int w, int h, int r) {
   }
   return out;
 }
+
+/// Book pages bulge near the spine, so text lines bend up or down towards it.
+/// Measures how far each vertical strip's text lines are shifted against the
+/// middle of the page (cross-correlating row ink profiles strip to strip), fits
+/// a smooth curve and moves every column back so the lines run straight.
+/// Returns the largest shift in pixels (0 = nothing to do; [rgba] unchanged).
+int dewarpLines(Uint8List rgba, int w, int h) {
+  if (w < 80 || h < 80) return 0;
+  // work on a small grey copy
+  final f = math.max(1, (w / 420).floor());
+  final sw = w ~/ f, sh = h ~/ f;
+  final g = Float32List(sw * sh);
+  for (var y = 0; y < sh; y++) {
+    for (var x = 0; x < sw; x++) {
+      final i = ((y * f) * w + x * f) * 4;
+      g[y * sw + x] = 255 - (.299 * rgba[i] + .587 * rgba[i + 1] + .114 * rgba[i + 2]);
+    }
+  }
+  const strips = 20;
+  final stripW = sw / strips;
+  final profiles = <Float64List>[];
+  final ink = Float64List(strips);
+  for (var s = 0; s < strips; s++) {
+    final x0 = (s * stripW).round(), x1 = ((s + 1) * stripW).round();
+    final prof = Float64List(sh);
+    for (var y = 0; y < sh; y++) {
+      var v = 0.0;
+      for (var x = x0; x < x1; x++) {
+        v += g[y * sw + x];
+      }
+      prof[y] = v / math.max(1, x1 - x0);
+    }
+    // remove the slow background trend so only text lines count
+    final smooth = Float64List(sh);
+    const rad = 12;
+    for (var y = 0; y < sh; y++) {
+      var t = 0.0;
+      var n = 0;
+      for (var k = math.max(0, y - rad); k <= math.min(sh - 1, y + rad); k++) {
+        t += prof[k];
+        n++;
+      }
+      smooth[y] = t / n;
+    }
+    var e = 0.0;
+    for (var y = 0; y < sh; y++) {
+      prof[y] = math.max(0, prof[y] - smooth[y]);
+      e += prof[y];
+    }
+    ink[s] = e;
+    profiles.add(prof);
+  }
+  final maxInk = ink.reduce(math.max);
+  if (maxInk <= 0) return 0;
+  // shift of strip b against strip a (rows), small steps strip to strip
+  final maxStep = math.max(2, (sh * .02).round());
+  int bestShift(Float64List a, Float64List b) {
+    var best = 0;
+    var bestV = -1.0;
+    for (var d = -maxStep; d <= maxStep; d++) {
+      var v = 0.0;
+      for (var y = maxStep; y < sh - maxStep; y++) {
+        v += a[y] * b[y + d];
+      }
+      if (v > bestV) {
+        bestV = v;
+        best = d;
+      }
+    }
+    return best;
+  }
+
+  final shift = Float64List(strips);
+  final mid = strips ~/ 2;
+  for (var s = mid + 1; s < strips; s++) {
+    shift[s] = shift[s - 1] + (ink[s] > maxInk * .15 && ink[s - 1] > maxInk * .15 ? bestShift(profiles[s - 1], profiles[s]) : 0);
+  }
+  for (var s = mid - 1; s >= 0; s--) {
+    shift[s] = shift[s + 1] + (ink[s] > maxInk * .15 && ink[s + 1] > maxInk * .15 ? bestShift(profiles[s + 1], profiles[s]) : 0);
+  }
+  // smooth curve: weighted least squares, cubic in x
+  final xs = [for (var s = 0; s < strips; s++) (s + .5) / strips - .5];
+  final ws = [for (var s = 0; s < strips; s++) ink[s] > maxInk * .15 ? ink[s] / maxInk : 0.0];
+  if (ws.where((v) => v > 0).length < 6) return 0;
+  final coef = _polyFit(xs, shift, ws, 3);
+  double curve(double x) => coef[0] + coef[1] * x + coef[2] * x * x + coef[3] * x * x * x;
+  final c0 = curve(0);
+  var maxAbs = 0.0;
+  final colShift = Float64List(w);
+  for (var x = 0; x < w; x++) {
+    final v = (curve(x / w - .5) - c0) * f;
+    colShift[x] = v;
+    maxAbs = math.max(maxAbs, v.abs());
+  }
+  if (maxAbs < 2) return 0;
+  final src = Uint8List.fromList(rgba);
+  for (var x = 0; x < w; x++) {
+    final d = colShift[x];
+    for (var y = 0; y < h; y++) {
+      final sy = (y + d).clamp(0.0, h - 1.0);
+      final y0 = sy.floor(), y1 = math.min(h - 1, y0 + 1);
+      final t = sy - y0;
+      final o = (y * w + x) * 4, a = (y0 * w + x) * 4, b = (y1 * w + x) * 4;
+      for (var c = 0; c < 3; c++) {
+        rgba[o + c] = (src[a + c] * (1 - t) + src[b + c] * t).round();
+      }
+    }
+  }
+  return maxAbs.round();
+}
+
+List<double> _polyFit(List<double> xs, List<double> ys, List<double> ws, int deg) {
+  final n = deg + 1;
+  final m = List.generate(n, (_) => List<double>.filled(n + 1, 0));
+  for (var i = 0; i < xs.length; i++) {
+    if (ws[i] <= 0) continue;
+    for (var r = 0; r < n; r++) {
+      for (var c = 0; c < n; c++) {
+        m[r][c] += ws[i] * math.pow(xs[i], r + c);
+      }
+      m[r][n] += ws[i] * ys[i] * math.pow(xs[i], r);
+    }
+  }
+  for (var r = 0; r < n; r++) {
+    m[r][r] += 1e-6;
+  }
+  for (var col = 0; col < n; col++) {
+    var piv = col;
+    for (var r = col + 1; r < n; r++) {
+      if (m[r][col].abs() > m[piv][col].abs()) piv = r;
+    }
+    final tmp = m[col];
+    m[col] = m[piv];
+    m[piv] = tmp;
+    for (var r = 0; r < n; r++) {
+      if (r == col || m[col][col] == 0) continue;
+      final k = m[r][col] / m[col][col];
+      for (var c = col; c <= n; c++) {
+        m[r][c] -= k * m[col][c];
+      }
+    }
+  }
+  return [for (var r = 0; r < n; r++) m[r][r] == 0 ? 0 : m[r][n] / m[r][r]];
+}

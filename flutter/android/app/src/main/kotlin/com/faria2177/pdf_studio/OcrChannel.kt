@@ -38,6 +38,7 @@ class OcrChannel(messenger: BinaryMessenger) {
                     val value: Any? = when (call.method) {
                         "ocrToPdf" -> ocrToPdf(call)
                         "ocrToText" -> ocrToText(call)
+                        "ocrBoxes" -> ocrBoxes(call)
                         else -> {
                             main.post { result.notImplemented() }
                             return@execute
@@ -104,6 +105,47 @@ class OcrChannel(messenger: BinaryMessenger) {
             current = null
         }
         return "$output.pdf"
+    }
+
+    /**
+     * Text with boxes for one image: every line (or word) with its pixel rectangle
+     * and confidence. Used by Edit Text on scanned pages (any language, Bengali too)
+     * and by "Table to Excel".
+     */
+    private fun ocrBoxes(call: MethodCall): List<Map<String, Any>> {
+        val path = call.argument<String>("image")!!
+        val word = call.argument<String>("level") == "word"
+        val level = if (word) TessBaseAPI.PageIteratorLevel.RIL_WORD else TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE
+        val api = newApi(call)
+        val out = ArrayList<Map<String, Any>>()
+        try {
+            api.setImage(File(path))
+            api.getUTF8Text() // runs recognition
+            val it = api.resultIterator ?: return out
+            try {
+                it.begin()
+                do {
+                    if (cancelled) throw InterruptedException("Cancelled")
+                    val text = it.getUTF8Text(level)?.trim() ?: continue
+                    if (text.isEmpty()) continue
+                    val r = it.getBoundingRect(level)
+                    out.add(
+                        mapOf(
+                            "text" to text,
+                            "l" to r.left, "t" to r.top, "r" to r.right, "b" to r.bottom,
+                            "conf" to it.confidence(level).toDouble(),
+                        )
+                    )
+                } while (it.next(level))
+            } finally {
+                it.delete()
+            }
+            api.clear()
+        } finally {
+            api.recycle()
+            current = null
+        }
+        return out
     }
 
     private fun ocrToText(call: MethodCall): List<Map<String, Any>> {

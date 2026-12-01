@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../services/update_service.dart';
 import '../widgets/dialogs.dart';
@@ -296,15 +295,11 @@ class _ReleaseNotesPageState extends State<ReleaseNotesPage> {
                               Text(_date(r.published), style: Theme.of(context).textTheme.bodySmall),
                               const SizedBox(height: 6),
                               NotesView(r.notes),
-                              Row(children: [
-                                TextButton(
-                                  onPressed: () => launchUrl(Uri.parse(r.url), mode: LaunchMode.externalApplication),
-                                  child: const Text('Open on GitHub'),
+                              if (r.build > svc.currentBuild && r == svc.releases.first)
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: FilledButton(onPressed: () => showUpdateSheet(context, r), child: const Text('Update')),
                                 ),
-                                const Spacer(),
-                                if (r.build > svc.currentBuild && r == svc.releases.first)
-                                  FilledButton(onPressed: () => showUpdateSheet(context, r), child: const Text('Update')),
-                              ]),
                             ],
                           ),
                         ),
@@ -373,7 +368,7 @@ class _UpdateSectionState extends State<UpdateSection> {
             builder: (context, on, _) => SwitchListTile(
               secondary: const Icon(Icons.notifications_active_outlined),
               title: const Text('Notify me about new versions'),
-              subtitle: const Text('Checks GitHub about twice a day and when the app opens'),
+              subtitle: const Text('Checks for a new version about twice a day and when the app opens'),
               value: on,
               onChanged: svc.setAutoCheck,
             ),

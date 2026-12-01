@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../services/ocr_service.dart';
 import '../utils/text_layout.dart';
 import '../widgets/dialogs.dart';
 import 'page_raster.dart';
@@ -79,23 +80,8 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
       found.add(_Line(b.inflate(pad), l.text.trim(), math.max(6, l.charHeight * s * 1.25)));
     }
     if (found.isEmpty) {
-      // scanned page: read it with on-device OCR
-      try {
-        final tmp = await getTemporaryDirectory();
-        final f = File(p.join(tmp.path, 'edit_text_${DateTime.now().microsecondsSinceEpoch}.png'));
-        await f.writeAsBytes(await r.png(), flush: true);
-        final ocr = await DoclensPlatform.instance.recognizeText(imagePath: f.path);
-        try {
-          f.deleteSync();
-        } catch (_) {}
-        final k = ocr.imageSize.width > 0 ? r.w / ocr.imageSize.width : 1.0;
-        for (final l in ocr.lines) {
-          if (l.text.trim().isEmpty) continue;
-          final b = Rect.fromLTRB(
-              l.boundingBox.left * k, l.boundingBox.top * k, l.boundingBox.right * k, l.boundingBox.bottom * k);
-          found.add(_Line(b.inflate(b.height * .08), l.text.trim(), math.max(6, b.height * .82)));
-        }
-      } catch (_) {}
+      _scanned.add(index);
+      found.addAll(await _ocrLines(r));
     }
     for (final l in found) {
       final (c, bold) = r.inkStyle(l.box);
@@ -104,6 +90,112 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
     }
     _lines[index] = found;
     if (found.isEmpty && mounted) toast(context, 'No text found on this page');
+  }
+
+  /// Pages whose lines came from OCR (scans), so a language change can re-read them.
+  final Set<int> _scanned = {};
+
+  /// Reads a scanned page. Tesseract when a non-English language (Bengali…) is
+  /// chosen and downloaded, else ML Kit (fast, English/Latin).
+  Future<List<_Line>> _ocrLines(PageRaster r) async {
+    final out = <_Line>[];
+    final tmp = await getTemporaryDirectory();
+    final f = File(p.join(tmp.path, 'edit_text_${DateTime.now().microsecondsSinceEpoch}.png'));
+    await f.writeAsBytes(await r.png(original: true), flush: true);
+    try {
+      final (langs, model) = await OcrService.loadPrefs();
+      final ready = [for (final l in langs) if (await OcrService.isInstalled(l, model)) l];
+      final useTess = ready.any((l) => l != 'eng');
+      if (!useTess) {
+        try {
+          final ocr = await DoclensPlatform.instance.recognizeText(imagePath: f.path);
+          final k = ocr.imageSize.width > 0 ? r.w / ocr.imageSize.width : 1.0;
+          for (final l in ocr.lines) {
+            if (l.text.trim().isEmpty) continue;
+            final b = Rect.fromLTRB(
+                l.boundingBox.left * k, l.boundingBox.top * k, l.boundingBox.right * k, l.boundingBox.bottom * k);
+            out.add(_Line(b.inflate(b.height * .08), l.text.trim(), math.max(6, b.height * .82)));
+          }
+        } catch (_) {}
+      }
+      if (out.isEmpty && ready.isNotEmpty) {
+        final boxes = await OcrService.boxes(image: f.path, languages: ready, model: model);
+        for (final l in boxes) {
+          if (l.text.trim().isEmpty || l.confidence < 25) continue;
+          final b = l.rect;
+          out.add(_Line(b.inflate(b.height * .08), l.text.trim(), math.max(6, b.height * .78)));
+        }
+      }
+    } finally {
+      try {
+        f.deleteSync();
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  /// "Text language": English (built-in) or Bengali + English (Tesseract, downloaded once).
+  Future<void> _language() async {
+    final (langs, model) = await OcrService.loadPrefs();
+    if (!mounted) return;
+    final bn = langs.contains('ben');
+    final pick = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const ListTile(title: Text('Text language for scanned pages')),
+          ListTile(
+            leading: Icon(bn ? Icons.radio_button_off : Icons.radio_button_checked),
+            title: const Text('English'),
+            subtitle: const Text('Built in, fastest'),
+            onTap: () => Navigator.pop(sheet, false),
+          ),
+          ListTile(
+            leading: Icon(bn ? Icons.radio_button_checked : Icons.radio_button_off),
+            title: const Text('বাংলা + English'),
+            subtitle: const Text('Language data is downloaded once (about 2 MB)'),
+            onTap: () => Navigator.pop(sheet, true),
+          ),
+        ]),
+      ),
+    );
+    if (pick == null || pick == bn) return;
+    final next = pick ? ['ben', 'eng'] : ['eng'];
+    if (pick) {
+      setState(() => busy = 'Downloading Bengali…');
+      try {
+        for (final l in await OcrService.missing(next, model)) {
+          await OcrService.download(l, model);
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() => busy = null);
+          toast(context, "Couldn't download: ${'$e'.replaceFirst('Exception: ', '')}");
+        }
+        return;
+      }
+    }
+    await OcrService.savePrefs(next, model);
+    final r = raster;
+    if (r == null || !_scanned.contains(page) || !mounted) {
+      if (mounted) setState(() => busy = null);
+      return;
+    }
+    setState(() => busy = 'AI is analyzing…');
+    final found = await _ocrLines(r);
+    for (final l in found) {
+      final (c, bold) = r.inkStyle(l.box);
+      l.color = c;
+      l.bold = bold;
+    }
+    if (!mounted) return;
+    setState(() {
+      _lines[page] = found;
+      _sel.clear();
+      busy = null;
+    });
+    if (found.isEmpty) toast(context, 'No text found on this page');
   }
 
   // ------------------------------------------------------------ actions
@@ -127,7 +219,9 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
   void _restore(int pg, Map<int, _Line> snap) {
     final list = _lines[pg];
     if (list == null) return;
-    snap.forEach((i, l) => list[i] = l.copy());
+    snap.forEach((i, l) {
+      if (i < list.length) list[i] = l.copy();
+    });
     if (mounted) setState(() => _sel.clear());
   }
 
@@ -259,6 +353,7 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
         leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.of(context).maybePop()),
         title: const Text('Edit Text'),
         actions: [
+          IconButton(tooltip: 'Text language', icon: const Icon(Icons.translate), onPressed: busy == null ? _language : null),
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: FilledButton(onPressed: busy == null && doc != null ? save : null, child: const Text('Save')),

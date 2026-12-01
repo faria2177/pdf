@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'auto_title.dart';
 import 'file_service.dart';
+import 'expiry_service.dart';
 import 'ocr_service.dart';
 import 'recent_store.dart';
 
@@ -125,6 +126,7 @@ class TextIndex extends ChangeNotifier {
       final pages = await _pdfText(path);
       if (!_hasText(pages)) return null;
       await _store(path, pages);
+      await ExpiryService.instance.autoDetect(path, RecentStore.instance.byPath(path)?.name ?? p.basename(path), pages);
       return pages;
     } catch (_) {
       return null;
@@ -188,6 +190,8 @@ class TextIndex extends ChangeNotifier {
         }
         await RecentStore.instance.add(item.path, name);
       }
+      await ExpiryService.instance
+          .autoDetect(path, RecentStore.instance.byPath(path)?.name ?? p.basename(path), [for (final t in texts) t.text]);
       notifyListeners();
       return true;
     } finally {

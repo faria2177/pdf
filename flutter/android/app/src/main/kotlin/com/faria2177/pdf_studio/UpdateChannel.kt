@@ -114,24 +114,24 @@ class UpdateChannel(private val activity: Activity, messenger: BinaryMessenger) 
 
         fun markNotified(c: Context, build: Int) = prefs(c).edit().putInt(KEY_NOTIFIED, build).apply()
 
-        fun notify(c: Context, title: String, text: String) {
+        fun notify(c: Context, title: String, text: String, id: Int = JOB_ID, shortcut: String = "update") {
             if (Build.VERSION.SDK_INT >= 33 &&
                 c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) return
             val nm = c.getSystemService(NotificationManager::class.java) ?: return
             if (Build.VERSION.SDK_INT >= 26) {
                 nm.createNotificationChannel(
-                    NotificationChannel(CHANNEL_ID, "App updates", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                        description = "New CamStudio versions"
+                    NotificationChannel(CHANNEL_ID, "Updates and reminders", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                        description = "New CamStudio versions and document expiry reminders"
                     }
                 )
             }
             // Tapping opens the app straight into the update sheet (same path as launcher shortcuts).
             val open = Intent(c, MainActivity::class.java).apply {
-                action = "com.faria2177.pdf_studio.shortcut.update"
+                action = "com.faria2177.pdf_studio.shortcut.$shortcut"
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
-            val pi = PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val pi = PendingIntent.getActivity(c, id, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val b = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(c, CHANNEL_ID) else {
                 @Suppress("DEPRECATION")
                 android.app.Notification.Builder(c)
@@ -143,10 +143,10 @@ class UpdateChannel(private val activity: Activity, messenger: BinaryMessenger) 
                 .setContentIntent(pi)
                 .setAutoCancel(true)
                 .build()
-            nm.notify(JOB_ID, n)
+            nm.notify(id, n)
         }
 
-        /** Checks GitHub about twice a day (only with internet) while the app is closed. */
+        /** Runs [UpdateCheckJob] about twice a day while the app is closed. */
         fun schedule(c: Context, on: Boolean) {
             val js = c.getSystemService(JobScheduler::class.java) ?: return
             if (!on) {

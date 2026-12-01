@@ -1,9 +1,11 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../convert/exact_convert.dart';
 import '../../services/file_service.dart';
+import '../../services/ocr_service.dart';
 import '../../services/pdf_open.dart';
 import '../../services/pdfbox_service.dart';
 import '../../widgets/dialogs.dart';
@@ -45,8 +47,43 @@ class _PdfToExcelPageState extends PdfToolState<PdfToExcelPage> {
 
   String get _outName => '${FileService.withoutExtension(widget.name)}.xlsx';
 
+  bool _usedOcr = false;
+
+  /// Words of a scanned page, read with OCR (any downloaded language, Bengali too),
+  /// in page points like [pageWords].
+  Future<List<TextWord>> _ocrWords(int pageNumber) async {
+    var (langs, model) = await OcrService.loadPrefs();
+    var ready = [for (final l in langs) if (await OcrService.isInstalled(l, model)) l];
+    if (ready.isEmpty) {
+      await OcrService.download('eng', model);
+      ready = ['eng'];
+    }
+    final page = doc!.pages[pageNumber - 1];
+    var scale = 300 / 72;
+    final longest = (page.width > page.height ? page.width : page.height) * scale;
+    if (longest > 4200) scale *= 4200 / longest;
+    final paths = await OcrService.renderPages(doc!, [pageNumber], dpi: 300);
+    try {
+      final boxes = await OcrService.boxes(image: paths.first, languages: ready, model: model, words: true);
+      _usedOcr = true;
+      return [
+        for (final b in boxes)
+          if (b.confidence >= 20 && b.text.trim().isNotEmpty)
+            TextWord(b.text.trim(),
+                Rect.fromLTRB(b.rect.left / scale, b.rect.top / scale, b.rect.right / scale, b.rect.bottom / scale)),
+      ];
+    } finally {
+      for (final f in paths) {
+        try {
+          File(f).deleteSync();
+        } catch (_) {}
+      }
+    }
+  }
+
   Future<List<List<String>>> _tableFor(int pageNumber) async {
-    final words = await pageWords(doc!.pages[pageNumber - 1]);
+    var words = await pageWords(doc!.pages[pageNumber - 1]);
+    if (words.isEmpty) words = await _ocrWords(pageNumber);
     var t = tableFromWords(words, columnTolerance: _tolerance);
     if (_skipEmpty) t = t.where((r) => r.any((c) => c.trim().isNotEmpty)).toList();
     return t;
@@ -82,8 +119,9 @@ class _PdfToExcelPageState extends PdfToolState<PdfToExcelPage> {
     });
     if (!mounted) return;
     if (out == null) {
-      toast(context, 'No text found — this looks like a scanned PDF. Run OCR PDF first.');
-      return;
+      // scanned PDF: find the tables with OCR, one sheet per page
+      toast(context, 'Scanned PDF — reading tables with OCR');
+      return _convert(SheetLayout.perPage);
     }
     final (bytes, n) = out;
     setState(() {
@@ -92,8 +130,10 @@ class _PdfToExcelPageState extends PdfToolState<PdfToExcelPage> {
     });
   }
 
-  Future<void> _convert() async {
-    if (_layout == SheetLayout.smart) return _convertSmart();
+  Future<void> _convert([SheetLayout? forced]) async {
+    final layout = forced ?? _layout;
+    if (layout == SheetLayout.smart) return _convertSmart();
+    _usedOcr = false;
     final pages = _pages.resolve(pageCount);
     final out = await runWithProgress(context, 'Converting to Excel', (update) async {
       final x = XlsxBuilder();
@@ -107,7 +147,7 @@ class _PdfToExcelPageState extends PdfToolState<PdfToExcelPage> {
         for (final r in t) {
           if (r.length > maxCols) maxCols = r.length;
         }
-        if (_layout == SheetLayout.perPage) {
+        if (layout == SheetLayout.perPage) {
           x.addSheet('Page ${pages[i]}', [for (final (j, r) in t.indexed) j == 0 && _header ? r : _typed(r)],
               headerRow: _header);
         } else {
@@ -116,7 +156,7 @@ class _PdfToExcelPageState extends PdfToolState<PdfToExcelPage> {
           }
         }
       }
-      if (_layout == SheetLayout.single) {
+      if (layout == SheetLayout.single) {
         x.addSheet(FileService.withoutExtension(widget.name), combined, headerRow: _header);
       }
       update('Packaging .xlsx…', null);
@@ -126,7 +166,7 @@ class _PdfToExcelPageState extends PdfToolState<PdfToExcelPage> {
     final (bytes, rows, cols) = out;
     setState(() {
       _result = bytes;
-      _stats = '${pages.length} pages · $rows rows · up to $cols columns · ${formatBytes(bytes.length)}';
+      _stats = '${pages.length} pages · $rows rows · up to $cols columns${_usedOcr ? ' · read with OCR' : ''} · ${formatBytes(bytes.length)}';
     });
   }
 

@@ -6,6 +6,7 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../ds/services/scan_effect_choice.dart';
 import '../editor/edit_text_page.dart';
+import 'reminders_page.dart';
 import '../editor/pdf_editor_page.dart';
 import '../editor/smart_erase_page.dart';
 import '../scan/image_filters.dart';
@@ -329,6 +330,7 @@ class _DocumentPageState extends State<DocumentPage> {
                 ('sign', Icons.draw_outlined, 'Sign'),
                 ('stamp', Icons.approval_outlined, 'Stamp (Approved, Paid…)'),
                 ('fill', Icons.edit_note, 'Fill form'),
+                ('expiry', Icons.event_outlined, 'Expiry reminder'),
                 ('numbers', Icons.format_list_numbered, 'Page numbers'),
                 ('watermark', Icons.branding_watermark_outlined, 'Watermark'),
                 ('delete', Icons.delete_outline, 'Delete document'),
@@ -383,6 +385,8 @@ class _DocumentPageState extends State<DocumentPage> {
         await _push(PdfEditorPage(path: _path, name: _name, mode: EditorMode.stamp));
       case 'fill':
         await _push(FillFormPage(path: _path, name: _name));
+      case 'expiry':
+        await editExpiryReminder(context, _path, _name);
       case 'numbers':
         await _push(PageNumbersPage(path: _path, name: _name));
       case 'watermark':

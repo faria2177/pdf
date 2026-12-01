@@ -19,7 +19,9 @@ import '../scan/image_filters.dart';
 import '../scan/scan_review_page.dart';
 import '../scan/scan_service.dart';
 import '../services/thumbnail_service.dart';
+import '../services/folder_lock.dart';
 import '../services/update_service.dart';
+import 'reminders_page.dart';
 import 'update_page.dart';
 import 'compress_page.dart';
 import 'image_viewer_page.dart';
@@ -77,9 +79,54 @@ class _HomePageState extends State<HomePage> {
   String? _tag;
 
   List<RecentFile> get _visible => [
-        for (final r in RecentStore.instance.items)
+        for (final r in FolderLock.instance.visible(RecentStore.instance.items))
           if ((_folder == null || r.folder == _folder) && (_tag == null || r.tags.contains(_tag))) r
       ];
+
+  /// Opens a folder; a locked one asks for its PIN first.
+  Future<void> _selectFolder(String f) async {
+    final lock = FolderLock.instance;
+    if (lock.isLocked(f) && !lock.isOpen(f)) {
+      final pin = await askPin(context, title: 'Open "$f"', message: 'This folder is locked.', okLabel: 'Open');
+      if (pin == null || !mounted) return;
+      if (!lock.open(f, pin)) {
+        toast(context, 'Wrong PIN');
+        return;
+      }
+    }
+    setState(() {
+      _folder = f;
+      _tag = null;
+    });
+  }
+
+  Future<void> _lockFolder(String folder) async {
+    final lock = FolderLock.instance;
+    if (lock.isLocked(folder)) {
+      final pin = await askPin(context, title: 'Remove lock', message: 'Enter the PIN of "$folder".', okLabel: 'Remove');
+      if (pin == null || !mounted) return;
+      if (!lock.check(folder, pin)) {
+        toast(context, 'Wrong PIN');
+        return;
+      }
+      await lock.removeLock(folder);
+      if (mounted) toast(context, '"$folder" is no longer locked');
+      return;
+    }
+    final a = await askPin(context,
+        title: 'Lock "$folder"',
+        message: 'Choose a PIN (4–8 digits) for this folder. Its documents are hidden everywhere until you open it with this PIN.',
+        okLabel: 'Next');
+    if (a == null || !mounted) return;
+    final b = await askPin(context, title: 'Confirm PIN', okLabel: 'Lock');
+    if (b == null || !mounted) return;
+    if (a != b) {
+      toast(context, "PINs don't match");
+      return;
+    }
+    await lock.lock(folder, a);
+    if (mounted) toast(context, '"$folder" locked');
+  }
 
   Future<void> _moveSelected() async {
     final items = _selectedItems;
@@ -131,6 +178,25 @@ class _HomePageState extends State<HomePage> {
               child: Text(folder, style: Theme.of(sheet).textTheme.titleMedium),
             ),
             ListTile(
+              leading: Icon(FolderLock.instance.isLocked(folder) ? Icons.lock_open : Icons.lock_outline),
+              title: Text(FolderLock.instance.isLocked(folder) ? 'Remove PIN lock' : 'Lock with PIN'),
+              subtitle: FolderLock.instance.isLocked(folder) ? null : const Text('Hide its documents behind a PIN of their own'),
+              onTap: () {
+                Navigator.pop(sheet);
+                _lockFolder(folder);
+              },
+            ),
+            if (FolderLock.instance.isLocked(folder) && FolderLock.instance.isOpen(folder))
+              ListTile(
+                leading: const Icon(Icons.lock),
+                title: const Text('Close folder now'),
+                onTap: () {
+                  Navigator.pop(sheet);
+                  FolderLock.instance.close(folder);
+                  if (_folder == folder) setState(() => _folder = null);
+                },
+              ),
+            ListTile(
               leading: const Icon(Icons.drive_file_rename_outline),
               title: const Text('Rename folder'),
               onTap: () async {
@@ -138,6 +204,7 @@ class _HomePageState extends State<HomePage> {
                 final v = (await askText(context, title: 'Rename folder', initial: folder, okLabel: 'Rename'))?.trim();
                 if (v == null || v.isEmpty || v == folder) return;
                 await RecentStore.instance.renameFolder(folder, v);
+                await FolderLock.instance.renamed(folder, v);
                 if (mounted && _folder == folder) setState(() => _folder = v);
               },
             ),
@@ -152,6 +219,7 @@ class _HomePageState extends State<HomePage> {
                   return;
                 }
                 await RecentStore.instance.deleteFolder(folder);
+                await FolderLock.instance.removeLock(folder);
                 if (mounted && _folder == folder) setState(() => _folder = null);
               },
             ),
@@ -164,8 +232,9 @@ class _HomePageState extends State<HomePage> {
 
   Widget _filterChips(ColorScheme scheme) {
     final store = RecentStore.instance;
-    final all = store.items;
-    int inFolder(String f) => all.where((r) => r.folder == f).length;
+    final lock = FolderLock.instance;
+    final all = lock.visible(store.items);
+    int inFolder(String f) => store.items.where((r) => r.folder == f).length;
     int withTag(String t) => all.where((r) => r.tags.contains(t)).length;
     return SizedBox(
       height: 48,
@@ -184,13 +253,18 @@ class _HomePageState extends State<HomePage> {
               child: GestureDetector(
                 onLongPress: () => _folderActions(f),
                 child: ChoiceChip(
-                  avatar: const Icon(Icons.folder_outlined, size: 18),
-                  label: Text('$f ${inFolder(f)}'),
+                  avatar: Icon(
+                      lock.isLocked(f) ? (lock.isOpen(f) ? Icons.lock_open : Icons.lock) : Icons.folder_outlined,
+                      size: 18),
+                  label: Text(lock.isLocked(f) && !lock.isOpen(f) ? f : '$f ${inFolder(f)}'),
                   selected: _folder == f,
-                  onSelected: (on) => setState(() {
-                    _folder = on ? f : null;
-                    _tag = null;
-                  }),
+                  onSelected: (on) {
+                    if (on) {
+                      _selectFolder(f);
+                    } else {
+                      setState(() => _folder = null);
+                    }
+                  },
                 ),
               ),
             ),
@@ -262,6 +336,7 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     RecentStore.instance.addListener(_changed);
+    FolderLock.instance.addListener(_lockChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final pending = IntentService.instance.takePending();
       if (pending != null && mounted) openPdfInViewer(context, pending);
@@ -287,6 +362,8 @@ class _HomePageState extends State<HomePage> {
         Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SearchPage()));
       case 'update': // tapped the "new version" notification
         _openUpdate();
+      case 'reminders': // tapped an expiry notification
+        Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RemindersPage()));
     }
   }
 
@@ -313,8 +390,17 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     RecentStore.instance.removeListener(_changed);
+    FolderLock.instance.removeListener(_lockChanged);
     IntentService.instance.shortcut.removeListener(_shortcut);
     super.dispose();
+  }
+
+  void _lockChanged() {
+    if (!mounted) return;
+    setState(() {
+      final f = _folder;
+      if (f != null && FolderLock.instance.isLocked(f) && !FolderLock.instance.isOpen(f)) _folder = null;
+    });
   }
 
   void _changed() {

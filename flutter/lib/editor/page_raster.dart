@@ -451,8 +451,8 @@ class PageRaster {
   }
 
   /// The current picture as PNG (for OCR).
-  Future<Uint8List> png() async {
-    final img = await toImage();
+  Future<Uint8List> png({bool original = false}) async {
+    final img = await toImage(showOriginal: original);
     final d = await img.toByteData(format: ui.ImageByteFormat.png);
     img.dispose();
     return d!.buffer.asUint8List();

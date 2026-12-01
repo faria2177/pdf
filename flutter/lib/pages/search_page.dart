@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../services/folder_lock.dart';
 import '../services/recent_store.dart';
 import '../services/text_index.dart';
 import 'document_page.dart';
@@ -23,7 +24,7 @@ class _SearchPageState extends State<SearchPage> {
   int _indexed = 0, _total = 0;
   final List<RecentFile> _scans = []; // PDFs without text yet
 
-  List<RecentFile> get _files => RecentStore.instance.items;
+  List<RecentFile> get _files => FolderLock.instance.visible(RecentStore.instance.items);
 
   @override
   void initState() {
@@ -172,7 +173,7 @@ class _SearchPageState extends State<SearchPage> {
         Navigator.of(context).push(MaterialPageRoute(
           builder: (_) => h.inName || !f.isPdf
               ? DocumentPage(path: f.path, name: f.name)
-              : ViewerPage(path: f.path, name: f.name, initialPage: h.page),
+              : ViewerPage(path: f.path, name: f.name, initialPage: h.page, initialQuery: q),
         ));
       },
     );

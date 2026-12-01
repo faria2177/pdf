@@ -9,6 +9,7 @@ import '../services/theme_controller.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/lock_screen.dart';
 import '../widgets/tool_widgets.dart';
+import 'reminders_page.dart';
 import 'update_page.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -83,6 +84,13 @@ class SettingsPage extends StatelessWidget {
                 value: on,
                 onChanged: TextIndex.instance.setAutoTitle,
               ),
+            ),
+            _header(context, 'Reminders'),
+            ListTile(
+              leading: const Icon(Icons.event_outlined),
+              title: const Text('Expiry reminders'),
+              subtitle: const Text('Passports, licences and other documents: a notification 30 days, 7 days and 1 day before they expire'),
+              onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RemindersPage())),
             ),
             _header(context, 'Security'),
             const _SecuritySection(),
