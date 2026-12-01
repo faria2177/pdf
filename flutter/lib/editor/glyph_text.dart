@@ -111,6 +111,65 @@ List<Rect?> segmentLine(PageRaster r, Rect box, String text) {
   return out;
 }
 
+/// Character boxes estimated from the text alone: the line box split in
+/// proportion to each letter's width in a serif font.
+List<Rect?> approxChars(Rect box, String text) {
+  if (text.isEmpty) return const [];
+  final widths = <double>[];
+  for (var i = 0; i < text.length; i++) {
+    widths.add(text[i] == ' ' ? PageRaster.textWidth('a a', 20) - PageRaster.textWidth('aa', 20) : PageRaster.textWidth(text[i], 20));
+  }
+  final total = widths.fold(0.0, (a, b) => a + b);
+  if (total <= 0) return const [];
+  final k = box.width / total;
+  final out = <Rect?>[];
+  var x = box.left;
+  for (var i = 0; i < text.length; i++) {
+    final w = widths[i] * k;
+    out.add(text[i] == ' ' ? null : Rect.fromLTRB(x, box.top, x + w, box.bottom));
+    x += w;
+  }
+  return out;
+}
+
+/// Snaps rough character boxes (from a text layer added by OCR, or estimated)
+/// to the real ink on the page: each letter gets the ink between the midpoints
+/// to its neighbours, cut tight. When the ink splits into exactly one blob per
+/// letter, those blobs are used as they are. Letter shapes cut from these boxes
+/// are clean, which is what makes redrawn text match the original.
+List<Rect?> refineChars(PageRaster r, Rect box, String text, List<Rect?> rough) {
+  if (rough.length != text.length) return rough;
+  final exact = segmentLine(r, box, text);
+  if (exact.isNotEmpty) return exact;
+  final x0 = box.left.floor().clamp(0, r.w - 1), x1 = box.right.ceil().clamp(1, r.w);
+  final y0 = box.top.floor().clamp(0, r.h - 1), y1 = box.bottom.ceil().clamp(1, r.h);
+  bool inkAt(int x, int y) {
+    final i = (y * r.w + x) * 4;
+    final (pr, pg, pb) = r.paperAt(x, y);
+    return _lum(r.px, i) < pr * .3 + pg * .59 + pb * .11 - 55;
+  }
+
+  final idx = [for (var i = 0; i < text.length; i++) if (rough[i] != null) i];
+  final out = List<Rect?>.filled(text.length, null);
+  for (var k = 0; k < idx.length; k++) {
+    final c = rough[idx[k]]!;
+    final lo = k == 0 ? box.left : (rough[idx[k - 1]]!.right + c.left) / 2;
+    final hi = k == idx.length - 1 ? box.right : (c.right + rough[idx[k + 1]]!.left) / 2;
+    var l = 1 << 30, t = 1 << 30, rr = -1, b = -1;
+    for (var x = math.max(x0, lo.floor()); x < math.min(x1, hi.ceil()); x++) {
+      for (var y = y0; y < y1; y++) {
+        if (!inkAt(x, y)) continue;
+        l = math.min(l, x);
+        rr = math.max(rr, x);
+        t = math.min(t, y);
+        b = math.max(b, y);
+      }
+    }
+    out[idx[k]] = rr < 0 ? c : Rect.fromLTRB(l.toDouble(), t.toDouble(), rr + 1.0, b + 1.0);
+  }
+  return out;
+}
+
 class _Glyph {
   _Glyph(this.w, this.h, this.alpha);
   final int w, h;

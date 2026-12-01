@@ -155,9 +155,49 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
   Rect _screenBox(Rect b) =>
       Rect.fromLTRB(_fit.left + b.left / _k, _fit.top + b.top / _k, _fit.left + b.right / _k, _fit.top + b.bottom / _k);
 
-  void _panStart(DragStartDetails d) {
+  // one finger: the tool; two fingers: zoom and move the page
+  bool _zooming = false;
+  bool _drawing = false;
+
+  void _scaleStart(ScaleStartDetails d) {
+    zoomStart(d.localFocalPoint);
+    if (d.pointerCount >= 2) {
+      _zooming = true;
+      return;
+    }
+    _zooming = false;
+    _drawing = true;
+    _panStart(d.localFocalPoint);
+  }
+
+  void _scaleUpdate(ScaleUpdateDetails d) {
+    if (d.pointerCount >= 2 || _zooming) {
+      if (_drawing) {
+        // a second finger came down: this was a zoom, not a stroke
+        _drawing = false;
+        setState(() {
+          if ((_tool == EraseTool.pen || _tool == EraseTool.magic) && _strokes.isNotEmpty) _strokes.removeLast();
+          if (_tool == EraseTool.rect || _tool == EraseTool.text) _box = _boxStart;
+        });
+        _drag = _BoxDrag.none;
+        zoomStart(d.localFocalPoint);
+      }
+      _zooming = true;
+      zoomUpdate(d.scale, d.localFocalPoint);
+      return;
+    }
+    if (_drawing) _panUpdate(d.localFocalPoint);
+  }
+
+  void _scaleEnd(ScaleEndDetails d) {
+    if (_drawing) _panEnd();
+    _drawing = false;
+    if (d.pointerCount == 0) _zooming = false;
+  }
+
+  void _panStart(Offset local) {
     if (busy != null || raster == null) return;
-    final pt = _toRaster(d.localPosition);
+    final pt = _toRaster(local);
     switch (_tool) {
       case EraseTool.pen:
       case EraseTool.magic:
@@ -167,9 +207,9 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
         final b = _box;
         if (b != null) {
           final sb = _screenBox(b);
-          if ((d.localPosition - sb.bottomRight).distance < 28) {
+          if ((local - sb.bottomRight).distance < 28) {
             _drag = _BoxDrag.resize;
-          } else if (sb.inflate(8).contains(d.localPosition)) {
+          } else if (sb.inflate(8).contains(local)) {
             _drag = _BoxDrag.move;
           } else {
             _drag = _BoxDrag.create;
@@ -184,10 +224,10 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
     }
   }
 
-  void _panUpdate(DragUpdateDetails d) {
+  void _panUpdate(Offset local) {
     if (busy != null || raster == null) return;
     final r = raster!;
-    final pt = _toRaster(d.localPosition);
+    final pt = _toRaster(local);
     final bounds = Rect.fromLTWH(0, 0, r.w.toDouble(), r.h.toDouble());
     switch (_tool) {
       case EraseTool.pen:
@@ -221,7 +261,7 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
     }
   }
 
-  void _panEnd(DragEndDetails _) {
+  void _panEnd() {
     if (_tool == EraseTool.pen && _strokes.isNotEmpty) {
       final s = _strokes.removeLast();
       _penStroke(s);
@@ -283,7 +323,7 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
                   Expanded(
                     child: LayoutBuilder(builder: (context, c) {
                       final area = Size(c.maxWidth - 24, c.maxHeight - 8);
-                      _fit = fitRect(area).shift(const Offset(12, 4));
+                      _fit = zoomed(fitRect(area).shift(const Offset(12, 4)), c.biggest);
                       return Stack(
                         fit: StackFit.expand,
                         clipBehavior: Clip.hardEdge,
@@ -301,9 +341,9 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
                           Positioned.fill(
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
-                              onPanStart: _panStart,
-                              onPanUpdate: _panUpdate,
-                              onPanEnd: _panEnd,
+                              onScaleStart: _scaleStart,
+                              onScaleUpdate: _scaleUpdate,
+                              onScaleEnd: _scaleEnd,
                             ),
                           ),
                           if (_box != null && busy == null) ..._boxButtons(_screenBox(_box!), scheme),
@@ -317,6 +357,7 @@ class _SmartErasePageState extends RasterEditState<SmartErasePage> {
                                     labelStyle: TextStyle(color: scheme.onInverseSurface)),
                               ),
                             ),
+                          zoomBadge(),
                           ...busyLayers(_fit),
                         ],
                       );

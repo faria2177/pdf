@@ -76,7 +76,72 @@ abstract class RasterEditState<T extends StatefulWidget> extends PdfToolState<T>
   /// Called after a page picture is ready (first time only).
   Future<void> onPageReady(int index, PageRaster r) async {}
 
+  // ------------------------------------------------------------ zoom
+  // Two fingers pinch to zoom and move the page; the page picture is simply
+  // drawn into a bigger rectangle, so every screen <-> page mapping that uses
+  // the "fit" rectangle keeps working while zoomed.
+
+  double zoom = 1;
+  Offset pan = Offset.zero;
+  double _zoom0 = 1;
+  Offset _pan0 = Offset.zero, _focal0 = Offset.zero;
+  Size _viewport = Size.zero;
+
+  /// [base] (the page fitted in [viewport]) with the current zoom applied.
+  Rect zoomed(Rect base, Size viewport) {
+    _viewport = viewport;
+    if (zoom <= 1.001) {
+      pan = Offset.zero;
+      return base;
+    }
+    final w = base.width * zoom, h = base.height * zoom;
+    var l = base.left * zoom + pan.dx, t = base.top * zoom + pan.dy;
+    // keep the page on screen
+    l = w <= viewport.width ? (viewport.width - w) / 2 : l.clamp(viewport.width - w - 12, 12.0);
+    t = h <= viewport.height ? (viewport.height - h) / 2 : t.clamp(viewport.height - h - 12, 12.0);
+    pan = Offset(l - base.left * zoom, t - base.top * zoom);
+    return Rect.fromLTWH(l, t, w, h);
+  }
+
+  void zoomStart(Offset focal) {
+    _zoom0 = zoom;
+    _pan0 = pan;
+    _focal0 = focal;
+  }
+
+  /// [scale] from the gesture start; [focal] where the fingers are now.
+  void zoomUpdate(double scale, Offset focal) {
+    final z = (_zoom0 * scale).clamp(1.0, 8.0);
+    // the page point under the fingers at the start stays under them
+    final anchor = (_focal0 - _pan0) / _zoom0;
+    setState(() {
+      zoom = z;
+      pan = focal - anchor * z;
+    });
+  }
+
+  void resetZoom() => setState(() {
+        zoom = 1;
+        pan = Offset.zero;
+      });
+
+  Size get viewport => _viewport;
+
+  Widget zoomBadge() => zoom > 1.01
+      ? Positioned(
+          right: 10,
+          bottom: 10,
+          child: ActionChip(
+            avatar: const Icon(Icons.zoom_out_map, size: 18),
+            label: Text('${(zoom * 100).round()}%'),
+            onPressed: resetZoom,
+          ),
+        )
+      : const SizedBox.shrink();
+
   Future<void> showPage(int index) async {
+    zoom = 1;
+    pan = Offset.zero;
     setState(() {
       page = index;
       busy ??= 'AI is analyzing';

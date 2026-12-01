@@ -97,8 +97,10 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
       final (c, bold) = r.inkStyle(l.box);
       l.color = c;
       l.bold = bold;
-      // scans: find each letter from the gaps between ink columns
-      if (l.chars.length != l.text.length) l.chars = segmentLine(r, l.box, l.text);
+      // every letter's box snapped to the real ink (text layers added by OCR are
+      // only roughly placed; scans have no letter boxes at all)
+      final rough = l.chars.length == l.text.length ? l.chars : approxChars(l.box, l.text);
+      l.chars = refineChars(r, l.box, l.text, rough);
     }
     _lines[index] = found;
     if (found.isEmpty && mounted) toast(context, 'No text found on this page');
@@ -200,7 +202,7 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
       final (c, bold) = r.inkStyle(l.box);
       l.color = c;
       l.bold = bold;
-      l.chars = segmentLine(r, l.box, l.text);
+      l.chars = refineChars(r, l.box, l.text, approxChars(l.box, l.text));
     }
     if (!mounted) return;
     setState(() {
@@ -425,12 +427,13 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
                 ),
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Text('Tap text or image to edit', style: Theme.of(context).textTheme.bodySmall),
+                  child: Text('Tap text or image to edit · pinch to zoom', style: Theme.of(context).textTheme.bodySmall),
                 ),
                 Expanded(
                   child: LayoutBuilder(builder: (context, c) {
                     final area = Size(c.maxWidth - 24, c.maxHeight - 12);
-                    final fit = fitRect(area).shift(const Offset(12, 0));
+                    // pinch with two fingers to zoom; drag to move while zoomed
+                    final fit = zoomed(fitRect(area).shift(const Offset(12, 0)), c.biggest);
                     final k = raster == null || fit.width == 0 ? 1.0 : fit.width / raster!.w;
                     Rect toScreen(Rect b) =>
                         Rect.fromLTRB(fit.left + b.left * k, fit.top + b.top * k, fit.left + b.right * k, fit.top + b.bottom * k);
@@ -447,6 +450,10 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTapUp: (d) => _tap(d.localPosition, fit),
+                            onScaleStart: (d) => zoomStart(d.localFocalPoint),
+                            onScaleUpdate: (d) {
+                              if (d.pointerCount >= 2 || zoom > 1.01) zoomUpdate(d.scale, d.localFocalPoint);
+                            },
                           ),
                         ),
                         if (image != null)
@@ -461,6 +468,7 @@ class _EditTextPageState extends RasterEditState<EditTextPage> {
                                   )),
                             ]),
                           ),
+                        zoomBadge(),
                         if (selBox != null && busy == null) _menu(selBox, c.biggest, scheme),
                         if (_copied != null && busy == null)
                           Positioned(left: 12, right: 12, bottom: 10, child: _copiedChip(scheme)),

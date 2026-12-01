@@ -252,15 +252,18 @@ class PageRaster {
         if (l < pl - threshold) ink[y * rr.width + x] = 1;
       }
     }
+    // pixels to replace: the ink grown by 1 px (anti-aliased glyph edges go too)
+    final W = rr.width, H = rr.height;
+    final fill = Uint8List(W * H);
     var n = 0;
-    for (var y = 0; y < rr.height; y++) {
-      for (var x = 0; x < rr.width; x++) {
+    for (var y = 0; y < H; y++) {
+      for (var x = 0; x < W; x++) {
         var hit = false;
         for (var dy = -1; dy <= 1 && !hit; dy++) {
           for (var dx = -1; dx <= 1; dx++) {
             final xx = x + dx, yy = y + dy;
-            if (xx < 0 || yy < 0 || xx >= rr.width || yy >= rr.height) continue;
-            if (ink[yy * rr.width + xx] == 1) {
+            if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+            if (ink[yy * W + xx] == 1) {
               hit = true;
               break;
             }
@@ -268,19 +271,88 @@ class PageRaster {
         }
         if (!hit) continue;
         if (mask != null && !_maskAt(mask, r, rr, x, y)) continue;
-        final gx = rr.left + x, gy = rr.top + y;
-        final (pr, pg, pb) = paperAt(gx, gy);
-        final i = (gy * w + gx) * 4;
-        px[i] = pr.round();
-        px[i + 1] = pg.round();
-        px[i + 2] = pb.round();
+        fill[y * W + x] = 1;
         n++;
       }
     }
+    if (n > 0) _inpaint(rr, fill);
     if (n > 0 && p != null) {
       _commit(p);
     }
     return n;
+  }
+
+  /// Fills the [fill] pixels of [rr] from their surroundings, outside in (each
+  /// pixel takes the average of the neighbours already known), so a coloured
+  /// box, a shaded table cell or a line crossing the text continues through the
+  /// erased spot. On plain paper the measured paper colour is used, which keeps
+  /// the area clean.
+  void _inpaint(_PatchRect rr, Uint8List fill) {
+    final W = rr.width, H = rr.height;
+    final state = Uint8List.fromList(fill); // 1 = still to fill, 2 = queued
+    final queue = <int>[];
+    bool known(int x, int y) => x >= 0 && y >= 0 && x < W && y < H && state[y * W + x] == 0;
+    for (var y = 0; y < H; y++) {
+      for (var x = 0; x < W; x++) {
+        if (state[y * W + x] != 1) continue;
+        if (known(x - 1, y) || known(x + 1, y) || known(x, y - 1) || known(x, y + 1)) {
+          state[y * W + x] = 2;
+          queue.add(y * W + x);
+        }
+      }
+    }
+    var head = 0;
+    while (head < queue.length) {
+      final j = queue[head++];
+      final x = j % W, y = j ~/ W;
+      var sr = 0.0, sg = 0.0, sb = 0.0, sw = 0.0;
+      for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+          if ((dx | dy) == 0 || !known(x + dx, y + dy)) continue;
+          final wt = (dx == 0 || dy == 0) ? 1.0 : .7;
+          final i = ((rr.top + y + dy) * w + rr.left + x + dx) * 4;
+          sr += px[i] * wt;
+          sg += px[i + 1] * wt;
+          sb += px[i + 2] * wt;
+          sw += wt;
+        }
+      }
+      final gx = rr.left + x, gy = rr.top + y;
+      final i = (gy * w + gx) * 4;
+      final (pr, pg, pb) = paperAt(gx, gy);
+      if (sw == 0) {
+        px[i] = pr.round();
+        px[i + 1] = pg.round();
+        px[i + 2] = pb.round();
+      } else {
+        final vr = sr / sw, vg = sg / sw, vb = sb / sw;
+        final near = (vr - pr).abs() + (vg - pg).abs() + (vb - pb).abs() < 54;
+        px[i] = (near ? pr : vr).round();
+        px[i + 1] = (near ? pg : vg).round();
+        px[i + 2] = (near ? pb : vb).round();
+      }
+      state[j] = 0;
+      for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+          final xx = x + dx, yy = y + dy;
+          if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+          if (state[yy * W + xx] == 1) {
+            state[yy * W + xx] = 2;
+            queue.add(yy * W + xx);
+          }
+        }
+      }
+    }
+    // a region with no known border at all (whole rect selected): paper
+    for (var j = 0; j < state.length; j++) {
+      if (state[j] == 0) continue;
+      final gx = rr.left + j % W, gy = rr.top + j ~/ W;
+      final (pr, pg, pb) = paperAt(gx, gy);
+      final i = (gy * w + gx) * 4;
+      px[i] = pr.round();
+      px[i + 1] = pg.round();
+      px[i + 2] = pb.round();
+    }
   }
 
   /// [mask] is laid over the original (un-inflated) rect [r].
