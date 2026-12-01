@@ -25,9 +25,13 @@ class PageRaster {
   final List<_Patch> _undo = [];
   final List<_Patch> _redo = [];
 
+  /// Edited areas that dropped off the undo list (still part of the result).
+  final List<_PatchRect> _baked = [];
+
   bool get canUndo => _undo.isNotEmpty;
   bool get canRedo => _redo.isNotEmpty;
   bool get changed {
+    if (_undo.isNotEmpty || _baked.isNotEmpty) return true;
     for (var i = 0; i < px.length; i += 4) {
       if (px[i] != original[i] || px[i + 1] != original[i + 1] || px[i + 2] != original[i + 2]) return true;
     }
@@ -38,7 +42,7 @@ class PageRaster {
   int edits = 0;
 
   /// Renders [page] with its longest side at [longSide] px.
-  static Future<PageRaster> render(PdfPage page, {int longSide = 1800}) async {
+  static Future<PageRaster> render(PdfPage page, {int longSide = 2400}) async {
     final s = longSide / math.max(page.width, page.height);
     final w = (page.width * s).round(), h = (page.height * s).round();
     final img = await page.render(
@@ -159,7 +163,10 @@ class PageRaster {
     edits++;
     _undo.add(p);
     _redo.clear();
-    if (_undo.length > 40) _undo.removeAt(0);
+    if (_undo.length > 40) {
+      final old = _undo.removeAt(0);
+      if (old.area) _baked.add(old.rect);
+    }
   }
 
   void _put(_PatchRect rr, Uint8List data) {
@@ -349,14 +356,16 @@ class PageRaster {
         n++;
       }
     }
-    if (n > 0) _commit(p);
+    if (n > 0) _commit(p..area = false); // whole page: only the changed pixels go into the overlay
     return n;
   }
 
   /// Typical ink colour and darkness inside [r] (for redrawing text alike).
   (Color, bool) inkStyle(Rect r) {
     final rr = _clip(r);
-    double sr = 0, sg = 0, sb = 0;
+    // colour of the darkest tenth of the ink: the stroke cores, not the grey
+    // anti-aliased edges (using the average made redrawn text look grey)
+    final hist = List<int>.filled(256, 0);
     var n = 0, total = 0;
     for (var y = rr.top; y < rr.top + rr.height; y++) {
       for (var x = rr.left; x < rr.left + rr.width; x++) {
@@ -365,15 +374,31 @@ class PageRaster {
         final l = (px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29) >> 8;
         final (pr, pg, pb) = paperAt(x, y);
         if (l < (pr * .3 + pg * .59 + pb * .11) - 70) {
-          sr += px[i];
-          sg += px[i + 1];
-          sb += px[i + 2];
+          hist[l]++;
           n++;
         }
       }
     }
     if (n == 0) return (const Color(0xFF111111), false);
-    final c = Color.fromARGB(255, (sr / n).round(), (sg / n).round(), (sb / n).round());
+    var cut = 0, acc = 0;
+    while (cut < 255 && (acc += hist[cut]) < math.max(1, n * .12)) {
+      cut++;
+    }
+    double sr = 0, sg = 0, sb = 0;
+    var k = 0;
+    for (var y = rr.top; y < rr.top + rr.height; y++) {
+      for (var x = rr.left; x < rr.left + rr.width; x++) {
+        final i = (y * w + x) * 4;
+        if (((px[i] * 77 + px[i + 1] * 150 + px[i + 2] * 29) >> 8) <= cut) {
+          sr += px[i];
+          sg += px[i + 1];
+          sb += px[i + 2];
+          k++;
+        }
+      }
+    }
+    k = math.max(1, k);
+    final c = Color.fromARGB(255, (sr / k).round(), (sg / k).round(), (sb / k).round());
     return (c, n / math.max(1, total) > .2);
   }
 
@@ -509,9 +534,26 @@ class PageRaster {
 
   /// Transparent PNG with only the pixels that differ from the original.
   Future<Uint8List> overlayPng() async {
+    // Every edited area is covered completely, not just the pixels that changed:
+    // a transparent pixel inside an erased word would let the original page show
+    // through when the PDF is zoomed in (faint "ghost" letters).
+    final mask = Uint8List(w * h);
+    void mark(_PatchRect r) {
+      for (var y = r.top; y < r.top + r.height && y < h; y++) {
+        mask.fillRange(y * w + r.left, y * w + math.min(w, r.left + r.width), 1);
+      }
+    }
+
+    for (final r in _baked) {
+      mark(r);
+    }
+    for (final p in _undo) {
+      if (p.area) mark(p.rect);
+    }
     final out = Uint8List(w * h * 4);
-    for (var i = 0; i < out.length; i += 4) {
-      if (px[i] != original[i] || px[i + 1] != original[i + 1] || px[i + 2] != original[i + 2]) {
+    for (var j = 0, i = 0; j < mask.length; j++, i += 4) {
+      final diff = px[i] != original[i] || px[i + 1] != original[i + 1] || px[i + 2] != original[i + 2];
+      if (mask[j] == 1 || diff) {
         out[i] = px[i];
         out[i + 1] = px[i + 1];
         out[i + 2] = px[i + 2];
@@ -542,6 +584,9 @@ class _PatchRect {
 class _Patch {
   _Patch(this.rect, this.before);
   final _PatchRect rect;
+
+  /// Cover the whole rect in the saved overlay (false: only changed pixels).
+  bool area = true;
   final Uint8List before;
   Uint8List? after;
 }

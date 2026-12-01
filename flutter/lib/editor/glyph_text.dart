@@ -293,15 +293,26 @@ Future<(List<Rect?>, Rect)> rewriteLine(
       }
     }
     if (g == null) {
+      // borrow the letter from the line whose size is closest (scaled to fit)
+      GlyphLine? best;
+      var bestI = -1;
+      var bestD = double.infinity;
       for (final other in pageLines) {
         if (identical(other, line) || !other.hasChars) continue;
         final k = line.em / other.em;
-        if (k < .82 || k > 1.22) continue;
+        if (k < .6 || k > 1.7) continue;
         final i = other.text.indexOf(ch);
         if (i < 0 || i >= other.chars.length || other.chars[i] == null) continue;
-        final src = _cut(r, other.chars[i]!, other.band, inkLum);
-        g = _scale(src, targetH / (other.band.$2 - other.band.$1));
-        break;
+        final d = (math.log(k)).abs();
+        if (d < bestD) {
+          bestD = d;
+          best = other;
+          bestI = i;
+        }
+      }
+      if (best != null) {
+        final src = _cut(r, best.chars[bestI]!, best.band, inkLum);
+        g = _scale(src, targetH / (best.band.$2 - best.band.$1));
       }
     }
     g ??= await _render(ch, line, bold, serif);
