@@ -137,16 +137,35 @@ class _CropPdfPageState extends PdfToolState<CropPdfPage> {
   Rect _screen(Rect fit) => Rect.fromLTRB(fit.left + _rect.left * fit.width, fit.top + _rect.top * fit.height,
       fit.left + _rect.right * fit.width, fit.top + _rect.bottom * fit.height);
 
+  /// The handle nearest to the finger: corners first, then sides, then the
+  /// inside of the frame (move). Generous reach so a thumb finds it.
   _H _hit(Offset p, Rect s) {
-    const tol = 28.0;
+    const tol = 40.0;
+    _H best = _H.none;
+    var bestD = tol;
     final corners = {_H.tl: s.topLeft, _H.tr: s.topRight, _H.br: s.bottomRight, _H.bl: s.bottomLeft};
     for (final e in corners.entries) {
-      if ((e.value - p).distance < tol) return e.key;
+      final d = (e.value - p).distance;
+      if (d < bestD) {
+        bestD = d;
+        best = e.key;
+      }
     }
-    if ((p.dx - s.left).abs() < tol && p.dy > s.top && p.dy < s.bottom) return _H.l;
-    if ((p.dx - s.right).abs() < tol && p.dy > s.top && p.dy < s.bottom) return _H.r;
-    if ((p.dy - s.top).abs() < tol && p.dx > s.left && p.dx < s.right) return _H.t;
-    if ((p.dy - s.bottom).abs() < tol && p.dx > s.left && p.dx < s.right) return _H.b;
+    if (best != _H.none) return best;
+    final sides = <_H, double>{
+      if (p.dy > s.top - tol && p.dy < s.bottom + tol) _H.l: (p.dx - s.left).abs(),
+      if (p.dy > s.top - tol && p.dy < s.bottom + tol) _H.r: (p.dx - s.right).abs(),
+      if (p.dx > s.left - tol && p.dx < s.right + tol) _H.t: (p.dy - s.top).abs(),
+      if (p.dx > s.left - tol && p.dx < s.right + tol) _H.b: (p.dy - s.bottom).abs(),
+    };
+    bestD = tol * .8;
+    for (final e in sides.entries) {
+      if (e.value < bestD) {
+        bestD = e.value;
+        best = e.key;
+      }
+    }
+    if (best != _H.none) return best;
     if (s.contains(p)) return _H.move;
     return _H.none;
   }
@@ -215,20 +234,37 @@ class _CropPdfPageState extends PdfToolState<CropPdfPage> {
           ? loading()
           : Column(children: [
               Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: LayoutBuilder(builder: (context, c) {
-                    final fit = _fit(c.biggest);
+                child: LayoutBuilder(builder: (context, c) {
+                    // The page sits 28 px inside the touch area: a corner
+                    // handle on the page corner is still grabbable all round.
+                    final fit = _fit(Size(c.maxWidth - 56, c.maxHeight - 56)).shift(const Offset(28, 28));
                     final s = _screen(fit);
                     return GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onPanStart: (d) {
+                      // Pick the handle where the finger went down, not
+                      // where the drag is recognised (a few pixels later).
+                      dragStartBehavior: DragStartBehavior.down,
+                      onPanDown: (d) {
                         _drag = _hit(d.localPosition, s);
                         _start = d.localPosition;
                         _startRect = _rect;
                       },
+                      onPanStart: (d) {
+                        if (_start == null) {
+                          _drag = _hit(d.localPosition, s);
+                          _start = d.localPosition;
+                          _startRect = _rect;
+                        }
+                      },
                       onPanUpdate: (d) => _update(d.localPosition, fit),
-                      onPanEnd: (_) => _drag = _H.none,
+                      onPanEnd: (_) {
+                        _drag = _H.none;
+                        _start = null;
+                      },
+                      onPanCancel: () {
+                        _drag = _H.none;
+                        _start = null;
+                      },
                       child: Stack(fit: StackFit.expand, children: [
                         Positioned.fromRect(
                           rect: fit,
@@ -243,7 +279,6 @@ class _CropPdfPageState extends PdfToolState<CropPdfPage> {
                       ]),
                     );
                   }),
-                ),
               ),
               Material(
                 color: scheme.surface,

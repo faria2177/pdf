@@ -9,6 +9,7 @@ import '../../services/ocr_service.dart';
 import '../../services/pdf_open.dart';
 import '../../services/pdfbox_service.dart';
 import '../../widgets/dialogs.dart';
+import '../../widgets/laser_convert.dart';
 import '../../utils/office_writers.dart';
 import '../../utils/text_layout.dart';
 import '../../widgets/result_actions.dart';
@@ -107,7 +108,7 @@ class _PdfToExcelPageState extends PdfToolState<PdfToExcelPage> {
   /// Laid out like the PDF: titles, label/value rows, pictures and tables.
   Future<void> _convertSmart() async {
     final pages = _pages.resolve(pageCount);
-    final out = await runWithProgress(context, 'Converting to Excel', (update) async {
+    final out = await runWithLaser(context, 'Converting to Excel', doc: doc, pageNumber: pages.first, name: widget.name, style: LaserStyle.wait, (update) async {
       update('Reading layout…', null);
       final all = await PdfBoxService.layout(
           input: widget.path, password: knownPassword(widget.path), from: pages.first, to: pages.last);
@@ -135,7 +136,7 @@ class _PdfToExcelPageState extends PdfToolState<PdfToExcelPage> {
     if (layout == SheetLayout.smart) return _convertSmart();
     _usedOcr = false;
     final pages = _pages.resolve(pageCount);
-    final out = await runWithProgress(context, 'Converting to Excel', (update) async {
+    final out = await runWithLaser(context, 'Converting to Excel', doc: doc, pageNumber: pages.first, name: widget.name, style: LaserStyle.wait, (update) async {
       final x = XlsxBuilder();
       final combined = <List<Object?>>[];
       var rows = 0;

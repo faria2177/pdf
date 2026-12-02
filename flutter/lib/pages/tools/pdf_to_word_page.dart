@@ -12,6 +12,7 @@ import '../../services/pdfbox_service.dart';
 import '../../utils/office_writers.dart';
 import '../../utils/text_layout.dart';
 import '../../widgets/dialogs.dart';
+import '../../widgets/laser_convert.dart';
 import '../../widgets/result_actions.dart';
 import '../../widgets/tool_widgets.dart';
 import 'tool_base.dart';
@@ -68,7 +69,7 @@ class _PdfToWordPageState extends PdfToolState<PdfToWordPage> {
   /// lists, images, fonts). Falls back to plain text for scanned pages.
   Future<void> _convertSmart() async {
     final pages = _pages.resolve(pageCount);
-    final result = await runWithProgress(context, 'Converting to Word', (update) async {
+    final result = await runWithLaser(context, 'Converting to Word', doc: doc, pageNumber: pages.first, name: widget.name, style: LaserStyle.ai, (update) async {
       update('Reading layout…', null);
       final all = await PdfBoxService.layout(
           input: widget.path, password: knownPassword(widget.path), from: pages.first, to: pages.last);
@@ -97,7 +98,7 @@ class _PdfToWordPageState extends PdfToolState<PdfToWordPage> {
     if (_mode == WordMode.smart) return _convertSmart();
     final d = doc!;
     final pages = _pages.resolve(pageCount);
-    final result = await runWithProgress(context, 'Converting to Word', (update) async {
+    final result = await runWithLaser(context, 'Converting to Word', doc: doc, pageNumber: pages.first, name: widget.name, style: LaserStyle.ai, (update) async {
       final first = d.pages[pages.first - 1];
       final (pw, ph) = switch (_size) {
         WordPageSize.match => (first.width, first.height),
