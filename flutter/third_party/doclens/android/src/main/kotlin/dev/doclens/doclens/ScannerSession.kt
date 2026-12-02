@@ -333,11 +333,17 @@ class ScannerSession(
             val supportedOption = options.firstOrNull {
                 LiveQuadEvidence.supported(it, luma, width, height)
             }
-            val candidate = supportedOption ?: options.firstOrNull()
+            val chosen = supportedOption ?: options.firstOrNull()
+            // Put each side on the real paper edge: the detectors like to
+            // follow a bedsheet stripe, a sheet underneath or the text block.
+            val candidate = if (chosen == null || config.preferIdCardBounds) chosen else
+                try { LivePaperSnap.snap(chosen, luma, width, height) } catch (_: Exception) { chosen }
             // No box over empty scenes: the outline must have real edges
             // under it, in two frames running, before it is shown; a shown
             // box survives two unsupported frames (a hand passing over).
-            val evidence = supportedOption != null
+            val evidence = supportedOption != null ||
+                (candidate != null && candidate != chosen &&
+                    LiveQuadEvidence.supported(candidate, luma, width, height))
             if (evidence) { evidenceHits++; evidenceMisses = 0 }
             else { evidenceMisses++; evidenceHits = 0 }
             val gated = when {
