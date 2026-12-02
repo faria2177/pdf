@@ -150,7 +150,7 @@ class _ToolSourcePageState extends State<ToolSourcePage> {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
               child: Row(children: [
-                Icon(icon, color: color, size: 30),
+                Icon(icon, color: color, size: 26),
                 const SizedBox(width: 14),
                 Text(label, style: const TextStyle(fontSize: 18)),
               ]),
@@ -179,7 +179,7 @@ class _ToolSourcePageState extends State<ToolSourcePage> {
                                   style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w700, height: 1.1)),
                             ),
                             const SizedBox(width: 4),
-                            Icon(Icons.auto_awesome, color: s.primary, size: 22),
+                            Icon(Icons.auto_awesome, color: s.primary, size: 19),
                           ]),
                           const SizedBox(height: 14),
                           Text(spec.description, style: TextStyle(fontSize: 15.5, color: s.onSurface.withValues(alpha: .85))),
@@ -362,7 +362,7 @@ class _Preview extends StatelessWidget {
               borderRadius: BorderRadius.circular(8),
               boxShadow: [BoxShadow(color: s.primary.withValues(alpha: .4), blurRadius: 8, offset: const Offset(0, 3))],
             ),
-            child: Icon(icon, color: s.onPrimary, size: 24),
+            child: Icon(icon, color: s.onPrimary, size: 21),
           ),
         ),
       ]),

@@ -1,4 +1,3 @@
-- **টুল খোলার নতুন পাতা:** Extract Text, OCR PDF, To Word, To Excel, To PPT, PDF to Images, Sign, Edit PDF, Edit Text, Smart Erase, Crop, Add Watermark, Stamp, Page Numbers, Redact, Merge Files, Split PDF, Extract PDF Pages, Reorder Pages, Lock, Unlock, Compress — যেকোনোটা খুললে প্রথমে টুলের নাম, কী করে তা, আর ডান দিকে ছবি
-- **Create or Import:** Scan (ক্যামেরা), Gallery (ছবি), Device (ফাইল) — স্ক্যান বা ছবি নিজে থেকেই PDF হয়ে টুলে খোলে
-- **Select from This App:** অ্যাপে থাকা ডকুমেন্ট থেকে সরাসরি বাছাই; যে ফাইল টুলে চলে না সেটা ঝাপসা দেখায়
-- **Merge Files:** তালিকা থেকে কয়েকটা বাছাই করে নিচের বাটনে একসাথে জোড়া লাগানো যায়
+- **লেখা আর আইকন একটু ছোট:** পুরো অ্যাপে লেখা প্রায় ১০% ছোট, আইকনও ছোট — এক পাতায় বেশি জিনিস ধরে, দেখতে আরও গোছানো
+- **নিচের ট্যাব বার** একটু সরু, আইকন ছোট
+- ফোনের নিজের Font size সেটিং আগের মতোই কাজ করবে (তার ওপর ছোট করা হয়েছে)

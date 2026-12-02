@@ -60,14 +60,23 @@ class _PdfStudioAppState extends State<PdfStudioApp> {
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(seedColor: seed),
+        iconTheme: const IconThemeData(size: _iconSize),
+        iconButtonTheme: _iconButtons,
       ),
       darkTheme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(seedColor: seed, brightness: Brightness.dark),
+        iconTheme: const IconThemeData(size: _iconSize),
+        iconButtonTheme: _iconButtons,
       ),
       // Android 15+ draws apps edge-to-edge. Keep every screen, bottom sheet and dialog
       // above the system navigation bar (and clear of side cut-outs in landscape).
-      builder: (context, child) => ColoredBox(
+      // A little smaller text everywhere (on top of the phone's own font size).
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: _Smaller(MediaQuery.textScalerOf(context)),
+        ),
+        child: ColoredBox(
         color: Theme.of(context).colorScheme.surfaceContainer,
         child: SafeArea(
           top: false,
@@ -89,8 +98,34 @@ class _PdfStudioAppState extends State<PdfStudioApp> {
           ),
         ),
       ),
+      ),
       home: const HomePage(),
     ),
     );
   }
+}
+
+/// Default icon size of the app (Flutter's is 24).
+const double _iconSize = 21;
+
+final _iconButtons = IconButtonThemeData(style: IconButton.styleFrom(iconSize: _iconSize));
+
+/// The phone's text scaling, then 90 % of that.
+class _Smaller extends TextScaler {
+  const _Smaller(this.base);
+  final TextScaler base;
+  static const factor = 0.9;
+
+  @override
+  double scale(double fontSize) => base.scale(fontSize) * factor;
+
+  @override
+  // ignore: deprecated_member_use
+  double get textScaleFactor => base.textScaleFactor * factor;
+
+  @override
+  bool operator ==(Object other) => other is _Smaller && other.base == base;
+
+  @override
+  int get hashCode => base.hashCode;
 }

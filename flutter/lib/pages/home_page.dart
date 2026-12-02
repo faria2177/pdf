@@ -547,18 +547,19 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _navBar(ColorScheme scheme) => NavigationBar(
+        height: 68,
         selectedIndex: _tab,
         onDestinationSelected: _goTab,
         destinations: [
-          const NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
-          const NavigationDestination(icon: Icon(Icons.description_outlined), selectedIcon: Icon(Icons.description), label: 'Files'),
-          const NavigationDestination(icon: Icon(Icons.grid_view_outlined), selectedIcon: Icon(Icons.grid_view_rounded), label: 'Tools'),
+          const NavigationDestination(icon: Icon(Icons.home_outlined, size: 21), selectedIcon: Icon(Icons.home, size: 21), label: 'Home'),
+          const NavigationDestination(icon: Icon(Icons.description_outlined, size: 21), selectedIcon: Icon(Icons.description, size: 21), label: 'Files'),
+          const NavigationDestination(icon: Icon(Icons.grid_view_outlined, size: 21), selectedIcon: Icon(Icons.grid_view_rounded, size: 21), label: 'Tools'),
           NavigationDestination(
             icon: ValueListenableBuilder<AppRelease?>(
               valueListenable: UpdateService.instance.available,
-              builder: (_, r, _) => Badge(isLabelVisible: r != null, child: const Icon(Icons.settings_outlined)),
+              builder: (_, r, _) => Badge(isLabelVisible: r != null, child: const Icon(Icons.settings_outlined, size: 21)),
             ),
-            selectedIcon: const Icon(Icons.settings),
+            selectedIcon: const Icon(Icons.settings, size: 21),
             label: 'Setting',
           ),
         ],
@@ -623,7 +624,7 @@ class _HomePageState extends State<HomePage> {
             foregroundColor: scheme.onPrimary,
             onPressed: onTap,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.photo_camera, size: 30),
+              const Icon(Icons.photo_camera, size: 26),
               Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
             ]),
           ),
@@ -679,7 +680,7 @@ class _HomePageState extends State<HomePage> {
               Expanded(child: SearchPill(onTap: () => _push(const SearchPage()))),
               IconButton(
                 tooltip: 'Wi-Fi transfer',
-                icon: Icon(Icons.wifi_tethering, color: scheme.primary, size: 30),
+                icon: Icon(Icons.wifi_tethering, color: scheme.primary, size: 26),
                 onPressed: () => _push(const WifiTransferPage()),
               ),
             ]),
@@ -818,7 +819,7 @@ class _HomePageState extends State<HomePage> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 18),
                 child: Column(children: [
-                  Icon(icon, size: 36, color: color),
+                  Icon(icon, size: 32, color: color),
                   const SizedBox(height: 8),
                   Text(text, style: const TextStyle(fontSize: 14)),
                 ]),
@@ -832,7 +833,7 @@ class _HomePageState extends State<HomePage> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: Row(children: [
-              Icon(Icons.folder_copy_outlined, size: 34, color: scheme.onSurface),
+              Icon(Icons.folder_copy_outlined, size: 30, color: scheme.onSurface),
               const SizedBox(width: 10),
               FutureBuilder<(int, int)>(
                 future: _usage ??= _measure(),
