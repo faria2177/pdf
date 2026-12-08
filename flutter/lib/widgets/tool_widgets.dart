@@ -151,7 +151,7 @@ Future<T?> runWithProgress<T>(
   final label = ValueNotifier<String>('Starting…');
   final value = ValueNotifier<double?>(null);
   final nav = Navigator.of(context, rootNavigator: true);
-  showDialog<void>(
+  final route = DialogRoute<void>(
     context: context,
     barrierDismissible: false,
     builder: (_) => PopScope(
@@ -173,13 +173,14 @@ Future<T?> runWithProgress<T>(
       ),
     ),
   );
+  nav.push(route);
   try {
     return await task(ProgressUpdate(label, value));
   } catch (e) {
     if (context.mounted) toast(context, '$e'.replaceFirst('Exception: ', ''));
     return null;
   } finally {
-    nav.pop();
+    removeRouteSafely(nav, route);
     label.dispose();
     value.dispose();
   }

@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'app_lock.dart';
+import 'recent_store.dart';
 
 /// A file picked by the user, copied into app storage.
 class PickedFile {
@@ -90,10 +91,11 @@ class FileService {
   static Future<List<PickedFile>> pickImages() => _pick(pdf: false, images: true, multiple: true);
 
   /// Shows the system "Save as" dialog. Returns true when saved.
+  /// Save = keep it in the app (its document list), never on phone storage.
+  /// To get a file out of the app, Share is the way.
   static Future<bool> saveAs(Uint8List bytes, String fileName, {String mimeType = 'application/pdf'}) async {
-    final uri = await AppLock.instance
-        .whileAway(() => FilePicker.saveFile(fileName: safeName(fileName), bytes: bytes, mimeType: mimeType));
-    return uri != null;
+    await RecentStore.instance.addBytes(bytes, safeName(fileName));
+    return true;
   }
 
   /// Shares files under their real names. Data-only XFiles are written by

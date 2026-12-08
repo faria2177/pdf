@@ -76,7 +76,7 @@ class _ResultActionsState extends State<ResultActions> {
           child: FilledButton.icon(
             onPressed: () async {
               final ok = await FileService.saveAs(bytes, fileName, mimeType: mimeType);
-              if (ok && context.mounted) toast(context, 'Saved $fileName');
+              if (ok && context.mounted) toast(context, 'Saved in CamStudio · $fileName');
             },
             icon: const Icon(Icons.save_alt),
             label: const Text('Save'),
