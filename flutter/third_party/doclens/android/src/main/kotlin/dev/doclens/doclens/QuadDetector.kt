@@ -720,7 +720,10 @@ object QuadDetector {
         val upright = ExifRotator.decodeUpright(path, maxDimension = 1536)
             ?: throw ScannerException.CaptureFailed("Decode failed: $path")
         try {
-            val quad = detectInBitmap(upright, polarity, thresholdOffset,
+            // AI corners (snapped onto the paper edge) when the model is sure;
+            // otherwise the classic detector as before.
+            val ai = if (preferIdCardBounds) null else DocCornerAi.stillSnapped(upright)
+            val quad = ai ?: detectInBitmap(upright, polarity, thresholdOffset,
                 preferIdCardBounds)?.let { if (preferIdCardBounds) it else splitSpread(it, upright) }
             return mapOf(
                 "quad" to quad?.toMap(),

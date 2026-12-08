@@ -72,6 +72,7 @@ class DoclensPlugin :
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
+        DocCornerAi.attach(binding.applicationContext.assets)
         textureRegistry = binding.textureRegistry
         methodChannel = MethodChannel(binding.binaryMessenger, "doclens/methods")
         methodChannel.setMethodCallHandler(this)

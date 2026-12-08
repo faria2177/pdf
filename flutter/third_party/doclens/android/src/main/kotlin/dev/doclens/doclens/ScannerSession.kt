@@ -325,7 +325,14 @@ class ScannerSession(
             // frame) one of the parts is often the real page. Corners hidden
             // by a finger, glare or a book's spine are rebuilt from the
             // corners that do sit on edges.
-            val options = listOfNotNull(LiveSalientAssist.combine(edgeQuad, salient), edgeQuad, salient)
+            // AI corners first (DocCornerNet, snapped onto the paper edge):
+            // it is not misled by stripes, sheets underneath or text blocks.
+            val ai = if (config.preferIdCardBounds || rgba == null) null else try {
+                DocCornerAi.live(rgba, width, height, rotation)
+                    ?.takeIf { it.second >= DocCornerAi.MIN_SCORE }
+                    ?.let { LivePaperSnap.snap(it.first, luma, width, height) }
+            } catch (_: Throwable) { null }
+            val options = listOfNotNull(ai) + listOfNotNull(LiveSalientAssist.combine(edgeQuad, salient), edgeQuad, salient)
                 .distinct()
                 .map { LiveQuadTighten.tighten(it, luma, width, height) }
                 .map { LiveQuadSpread.split(it, luma, width, height) }
