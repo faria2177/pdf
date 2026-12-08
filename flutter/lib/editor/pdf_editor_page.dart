@@ -77,9 +77,13 @@ class PdfEditorPage extends StatefulWidget {
 
 class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
   @override
-  String get path => widget.path;
+  String get path => _rotated ?? widget.path;
   @override
   String get name => widget.name;
+
+  /// Working copy after Rotate Left / Right (null: the original file).
+  String? _rotated;
+  bool _rotating = false;
 
   bool get _stampMode => widget.mode == EditorMode.stamp;
   bool get _sign => widget.mode == EditorMode.sign || _stampMode;
@@ -586,6 +590,7 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
 
   Future<void> _save() async {
     final pages = _items.entries.where((e) => e.value.isNotEmpty).toList();
+    if (pages.isEmpty && _rotated != null) return _saveRotatedOnly();
     if (pages.isEmpty) {
       toast(context, _stampMode ? 'Place a stamp first' : _sign ? 'Place your signature first' : 'Nothing to save yet');
       return;
@@ -609,7 +614,8 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
       }
       update('Writing PDF…', null);
       try {
-        return await PdfBoxService.stamp(input: widget.path, stamps: stamps, password: knownPassword(widget.path));
+        return await PdfBoxService.stamp(
+            input: path, stamps: stamps, password: _rotated == null ? knownPassword(widget.path) : null);
       } finally {
         for (final s in stamps.values) {
           try {
@@ -650,6 +656,110 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
       ),
     );
   }
+
+  // ---------------------------------------------------------------- rotate
+
+  /// Turns the current page a quarter: the page is rewritten into a working
+  /// copy and the editor goes on with it (Save writes everything together).
+  Future<void> _rotatePage({required bool clockwise}) async {
+    final d = doc;
+    if (d == null || _rotating) return;
+    if (_items[_page]?.isNotEmpty ?? false) {
+      if (!await confirm(context, 'Marks on this page that are not saved yet will be removed.',
+          ok: 'Rotate', title: clockwise ? 'Rotate right' : 'Rotate left')) {
+        return;
+      }
+    }
+    setState(() => _rotating = true);
+    PdfDocument? out;
+    try {
+      out = await PdfDocument.createNew(sourceName: 'rotated.pdf');
+      out.pages = [
+        for (var i = 0; i < d.pages.length; i++)
+          if (i == _page)
+            d.pages[i].rotatedTo(clockwise ? d.pages[i].rotation.rotateCW90 : d.pages[i].rotation.rotateCCW90)
+          else
+            d.pages[i]
+      ];
+      final bytes = await out.encodePdf();
+      final tmp = await getTemporaryDirectory();
+      final f = File(p.join(tmp.path, 'rotated_${DateTime.now().microsecondsSinceEpoch}.pdf'));
+      await f.writeAsBytes(bytes, flush: true);
+      final fresh = await PdfDocument.openFile(f.path);
+      if (!mounted) {
+        fresh.dispose();
+        return;
+      }
+      final old = _rotated;
+      setState(() {
+        doc = fresh;
+        _rotated = f.path;
+        _items = {..._items}..remove(_page);
+        _undo.clear();
+        _redo.clear();
+        _selected = null;
+        _saved = false;
+        _transform.value = Matrix4.identity();
+      });
+      d.dispose();
+      if (old != null) {
+        try {
+          File(old).deleteSync();
+        } catch (_) {}
+      }
+    } catch (e) {
+      if (mounted) toast(context, "Couldn't rotate: $e");
+    } finally {
+      await out?.dispose();
+      if (mounted) setState(() => _rotating = false);
+    }
+  }
+
+  /// Only pages were turned: the working copy is the result.
+  Future<void> _saveRotatedOnly() async {
+    final bytes = await File(_rotated!).readAsBytes();
+    if (!mounted) return;
+    setState(() => _saved = true);
+    final outName = '${FileService.withoutExtension(widget.name)}_rotated.pdf';
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.check_circle, color: Colors.green),
+              title: Text(outName),
+              subtitle: Text(formatBytes(bytes.length)),
+            ),
+            ResultActions(bytes: bytes, fileName: outName),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _rotateButton(String label, IconData icon, ColorScheme scheme, {required bool clockwise}) => InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: _rotating ? null : () => _rotatePage(clockwise: clockwise),
+        child: Container(
+          width: 72,
+          margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+          decoration: BoxDecoration(
+            color: scheme.primaryContainer.withValues(alpha: .55),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+            _rotating
+                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                : Icon(icon, color: scheme.primary),
+            const SizedBox(height: 2),
+            Text(label, style: const TextStyle(fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
+          ]),
+        ),
+      );
 
   // ------------------------------------------------------------------ UI pieces
 
@@ -972,11 +1082,13 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
                               children: [
                                 if (!_sign) ...[
                                   _launcher('Edit Text', Icons.text_snippet_outlined, scheme,
-                                      () => EditTextPage(path: widget.path, name: widget.name)),
+                                      () => EditTextPage(path: path, name: widget.name)),
                                   _launcher('Smart Erase', Icons.auto_fix_high_outlined, scheme,
-                                      () => SmartErasePage(path: widget.path, name: widget.name)),
+                                      () => SmartErasePage(path: path, name: widget.name)),
                                   _launcher('Crop', Icons.crop, scheme,
-                                      () => CropPdfPage(path: widget.path, name: widget.name)),
+                                      () => CropPdfPage(path: path, name: widget.name)),
+                                  _rotateButton('Rotate left', Icons.rotate_left, scheme, clockwise: false),
+                                  _rotateButton('Rotate right', Icons.rotate_right, scheme, clockwise: true),
                                   const VerticalDivider(width: 10, indent: 12, endIndent: 12),
                                 ],
                                 for (final t in _tools)

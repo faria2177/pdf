@@ -331,12 +331,13 @@ Uint8List applyScanFilter((Uint8List, int, int, int) args) {
       _whiteBalance(p, w, h);
       _flattenLighting(p, w, h);
       _removeColourCast(p, w, h);
-      _documentContrast(p, w, h, hi: 236, maxLo: 130, gamma: 1.05);
+      _documentContrast(p, w, h, hi: 236, maxLo: 130, gamma: 1.02, colourDark: .95, satBoost: .25);
     case ScanFilter.magic:
       _flattenLighting(p, w, h);
       _removeColourCast(p, w, h);
-      // paper (≈240) -> pure white, colours livelier than Auto Enhance
-      _documentContrast(p, w, h, hi: 232, maxLo: 140, gamma: 1.1, colourDark: .9, satBoost: .9);
+      // paper (≈240) -> pure white, colours a little livelier than Auto Enhance
+      // (gentler than before: colours had looked too strong)
+      _documentContrast(p, w, h, hi: 232, maxLo: 140, gamma: 1.05, colourDark: .93, satBoost: .45);
     case ScanFilter.noShadow:
       _flattenLighting(p, w, h);
       final (lo, _) = _percentiles(_luminance(p, w, h), 0.01, 0.99);
