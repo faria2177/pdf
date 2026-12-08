@@ -9,11 +9,11 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../pages/tools/tool_base.dart';
+import '../services/edit_save.dart';
 import '../services/file_service.dart';
 import '../services/pdf_open.dart';
 import '../services/pdfbox_service.dart';
 import '../widgets/dialogs.dart';
-import '../widgets/result_actions.dart';
 import '../widgets/tool_widgets.dart';
 import 'edit_items.dart';
 import 'crop_pdf_page.dart';
@@ -627,34 +627,7 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
     if (bytes == null || !mounted) return;
     setState(() => _saved = true);
     final outName = '${FileService.withoutExtension(widget.name)}_${_stampMode ? 'stamped' : _sign ? 'signed' : 'edited'}.pdf';
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheet) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.check_circle, color: Colors.green),
-                title: Text(outName),
-                subtitle: Text('${pages.length} page(s) changed · ${formatBytes(bytes.length)}'),
-              ),
-              if (_sign && !_stampMode)
-                const Padding(
-                  padding: EdgeInsets.only(bottom: 8),
-                  child: Text('This is a visual (electronic) signature, not a certificate-based digital signature.',
-                      style: TextStyle(fontSize: 12)),
-                ),
-              ResultActions(bytes: bytes, fileName: outName),
-            ],
-          ),
-        ),
-      ),
-    );
+    await saveEditedPdf(context, source: widget.path, bytes: bytes, newName: outName);
   }
 
   // ---------------------------------------------------------------- rotate
@@ -721,24 +694,7 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
     if (!mounted) return;
     setState(() => _saved = true);
     final outName = '${FileService.withoutExtension(widget.name)}_rotated.pdf';
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (sheet) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.check_circle, color: Colors.green),
-              title: Text(outName),
-              subtitle: Text(formatBytes(bytes.length)),
-            ),
-            ResultActions(bytes: bytes, fileName: outName),
-          ]),
-        ),
-      ),
-    );
+    await saveEditedPdf(context, source: widget.path, bytes: bytes, newName: outName);
   }
 
   Widget _rotateButton(String label, IconData icon, ColorScheme scheme, {required bool clockwise}) => InkWell(
@@ -769,7 +725,7 @@ class _PdfEditorPageState extends PdfToolState<PdfEditorPage> {
         borderRadius: BorderRadius.circular(10),
         onTap: () async {
           if (_items.values.any((l) => l.isNotEmpty) && !_saved) {
-            if (!await confirm(context, 'Save or discard your annotations first? Unsaved annotations stay here but are not in $label.',
+            if (!await confirm(context, 'Your annotations are not saved yet and are not in $label. Saving there closes this editor and drops them.',
                 ok: 'Continue', title: label)) {
               return;
             }

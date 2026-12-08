@@ -9,11 +9,11 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../pages/tools/tool_base.dart';
+import '../services/edit_save.dart';
 import '../services/file_service.dart';
 import '../services/pdf_open.dart';
 import '../services/pdfbox_service.dart';
 import '../widgets/dialogs.dart';
-import '../widgets/result_actions.dart';
 import '../widgets/tool_widgets.dart';
 import 'ai_effects.dart';
 import 'page_raster.dart';
@@ -305,28 +305,7 @@ abstract class RasterEditState<T extends StatefulWidget> extends PdfToolState<T>
     if (bytes == null || !mounted) return;
     setState(() => saved = true);
     final outName = '${FileService.withoutExtension(name)}_$saveSuffix.pdf';
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (_) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.check_circle, color: Colors.green),
-                title: Text(outName),
-                subtitle: Text('${changed.length} page(s) changed · ${formatBytes(bytes.length)}'),
-              ),
-              ResultActions(bytes: bytes, fileName: outName),
-            ],
-          ),
-        ),
-      ),
-    );
+    await saveEditedPdf(context, source: path, bytes: bytes, newName: outName);
   }
 
   /// Asks before leaving with unsaved edits.

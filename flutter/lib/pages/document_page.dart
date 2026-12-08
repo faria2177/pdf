@@ -41,6 +41,10 @@ class DocumentPage extends StatefulWidget {
   final String path;
   final String name;
 
+  /// Open document pages by file, so an editor's Save can return to the page.
+  static final Map<String, ModalRoute<Object?>> _routes = {};
+  static ModalRoute<Object?>? routeShowing(String path) => _routes[path];
+
   @override
   State<DocumentPage> createState() => _DocumentPageState();
 }
@@ -66,8 +70,26 @@ class _DocumentPageState extends State<DocumentPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _open());
   }
 
+  ModalRoute<Object?>? _route;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+    _register();
+  }
+
+  void _register() {
+    final r = _route;
+    if (r == null) return;
+    DocumentPage._routes.removeWhere((_, v) => v == r);
+    DocumentPage._routes[_path] = r;
+  }
+
   @override
   void dispose() {
+    final r = _route;
+    DocumentPage._routes.removeWhere((_, v) => v == r);
     _doc?.dispose();
     _scroll.dispose();
     super.dispose();
@@ -286,6 +308,7 @@ class _DocumentPageState extends State<DocumentPage> {
       final updated = await RecentStore.instance.rename(item, name);
       _path = updated.path;
       _name = updated.name;
+      _register();
       await _open();
     } catch (e) {
       if (mounted) toast(context, "Couldn't rename: $e");

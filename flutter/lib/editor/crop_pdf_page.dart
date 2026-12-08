@@ -5,17 +5,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../pages/tools/tool_base.dart';
+import '../services/edit_save.dart';
 import '../services/file_service.dart';
 import '../services/pdf_open.dart';
 import '../services/pdfbox_service.dart';
 import '../widgets/dialogs.dart';
-import '../widgets/result_actions.dart';
 import '../widgets/tool_widgets.dart';
 import 'page_raster.dart';
 
 /// Crop PDF pages: drag the corners or sides of the frame (magnetic to the
 /// page edges), Auto finds the printed area, and the same frame can go on
-/// every page. Saves a new PDF with the pages' crop box set.
+/// every page. Save sets the pages' crop box and keeps it in the document.
 class CropPdfPage extends StatefulWidget {
   const CropPdfPage({required this.path, required this.name, super.key});
   final String path;
@@ -106,24 +106,7 @@ class _CropPdfPageState extends PdfToolState<CropPdfPage> {
     });
     if (bytes == null || !mounted) return;
     final outName = '${FileService.withoutExtension(name)}_cropped.pdf';
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (_) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.check_circle, color: Colors.green),
-              title: Text(outName),
-              subtitle: Text('${boxes.length} page(s) cropped · ${formatBytes(bytes.length)}'),
-            ),
-            ResultActions(bytes: bytes, fileName: outName),
-          ]),
-        ),
-      ),
-    );
+    await saveEditedPdf(context, source: path, bytes: bytes, newName: outName);
   }
 
   // ------------------------------------------------------------ gestures

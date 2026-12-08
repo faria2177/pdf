@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../widgets/share_sheet.dart';
 import 'app_lock.dart';
 import 'recent_store.dart';
 
@@ -112,7 +113,7 @@ class FileService {
       await f.writeAsBytes(bytes, flush: true);
       xfiles.add(XFile(f.path, name: clean, mimeType: mimeType ?? mimeFor(clean)));
     }
-    await AppLock.instance.whileAway(() => SharePlus.instance.share(ShareParams(files: xfiles)));
+    await _share(xfiles);
   }
 
   /// Shares files already on disk under the given display names.
@@ -126,6 +127,16 @@ class FileService {
       xfiles.add(XFile(f.path, name: clean, mimeType: mimeFor(clean)));
     }
     if (xfiles.isEmpty) return;
+    await _share(xfiles);
+  }
+
+  /// CamStudio's "Share via" sheet (Gmail, WhatsApp, Save to device, every
+  /// app that takes the file); the system share sheet if that can't open.
+  static Future<void> _share(List<XFile> xfiles) async {
+    final mime = ShareSheet.mimeOf([for (final f in xfiles) f.mimeType ?? mimeFor(f.name)]);
+    try {
+      if (await ShareSheet.show([for (final f in xfiles) f.path], mime)) return;
+    } catch (_) {}
     await AppLock.instance.whileAway(() => SharePlus.instance.share(ShareParams(files: xfiles)));
   }
 

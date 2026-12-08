@@ -20,6 +20,7 @@ class MainActivity : FlutterActivity() {
     private var pdfBox: PdfBoxChannel? = null
     private var ocr: OcrChannel? = null
     private var lama: LamaChannel? = null
+    private var share: ShareChannel? = null
     private var initialPath: String? = null
     private var initialConsumed = false
     private val io = Executors.newSingleThreadExecutor()
@@ -36,6 +37,7 @@ class MainActivity : FlutterActivity() {
         SecurityChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         UpdateChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         lama = LamaChannel(flutterEngine.dartExecutor.binaryMessenger)
+        share = ShareChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         channel = ch
         ch.setMethodCallHandler { call, result ->
@@ -87,7 +89,15 @@ class MainActivity : FlutterActivity() {
         pdfBox?.dispose()
         ocr?.dispose()
         lama?.dispose()
+        share?.dispose()
         super.onDestroy()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (share?.onActivityResult(requestCode, resultCode, data) == true) return
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private fun shortcutOf(intent: Intent?): String? {
