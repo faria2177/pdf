@@ -140,7 +140,7 @@ void main() {
       expect(lum(w - 8, h - 9), greaterThan(225), reason: 'paper in the shadow');
       expect(lum(20, 9), greaterThan(230), reason: 'paper in the light');
       expect(lum(80, 6), lessThan(110), reason: 'text in the light');
-      expect(lum(w - 30, h - 18), lessThan(130), reason: 'text in the shadow');
+      expect(lum(w - 30, h - 26), lessThan(130), reason: 'text in the shadow'); // row 174 is a text line
     });
   }
 
