@@ -167,8 +167,10 @@ Size straightenedSize(List<Offset> p, double iw, double ih) {
   final h = math.max(math.max((p[3] - p[0]).distance, (p[2] - p[1]).distance), 8.0);
   final naive = w / h;
   final est = perspectiveRatio(p, iw, ih);
+  // A strong tilt (40°) makes the averaged shape 1.5× off; beyond 1.6× the
+  // corners are more likely wrong than the shape.
   if (est == null) return Size(w, h);
-  var r = est.clamp(naive / 1.25, naive * 1.25).toDouble();
+  var r = est.clamp(naive / 1.6, naive * 1.6).toDouble();
   for (final s in _paperRatios) {
     for (final c in [s, 1 / s]) {
       if ((r / c - 1).abs() <= 0.02) {
