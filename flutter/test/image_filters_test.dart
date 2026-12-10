@@ -108,4 +108,57 @@ void main() {
     expect(out[gi + 1] - out[gi], greaterThan(15));
     expect(out[gi + 1], lessThan(245));
   });
+
+  // A page with a dark phone shadow in one corner (the Grayscale / Lighten
+  // thumbnails showed it as a black blotch).
+  Uint8List shadowedPage(int w, int h) {
+    final p = Uint8List(w * h * 4);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        final d = math.sqrt(math.pow(x - w, 2) + math.pow(y - h, 2)) / (w * .55);
+        final light = d < 1 ? .45 + .55 * d : 1.0; // dark towards bottom-right
+        final text = y % 12 == 6 && x > 10 && x < w - 10;
+        final base = text ? 40.0 : 225.0;
+        final i = (y * w + x) * 4;
+        p[i] = (base * light).round();
+        p[i + 1] = (base * light).round();
+        p[i + 2] = (base * light * .97).round();
+        p[i + 3] = 255;
+      }
+    }
+    return p;
+  }
+
+  for (final f in [ScanFilter.gray, ScanFilter.lighten, ScanFilter.magic, ScanFilter.enhance]) {
+    test('${f.label}: shadowed corner comes out as white paper, text stays dark', () {
+      const w = 160, h = 200;
+      final out = applyScanFilter((shadowedPage(w, h), w, h, f.index));
+      int lum(int x, int y) {
+        final i = (y * w + x) * 4;
+        return (out[i] * 77 + out[i + 1] * 150 + out[i + 2] * 29) >> 8;
+      }
+      expect(lum(w - 8, h - 9), greaterThan(225), reason: 'paper in the shadow');
+      expect(lum(20, 9), greaterThan(230), reason: 'paper in the light');
+      expect(lum(80, 6), lessThan(110), reason: 'text in the light');
+      expect(lum(w - 30, h - 18), lessThan(130), reason: 'text in the shadow');
+    });
+  }
+
+  test('adjust at 50/50/50 changes nothing; more contrast/brightness move the right way', () {
+    const w = 40, h = 40;
+    final p = Uint8List(w * h * 4);
+    for (var i = 0; i < p.length; i += 4) {
+      final v = (i ~/ 4) % w * 6;
+      p[i] = v;
+      p[i + 1] = v;
+      p[i + 2] = v;
+      p[i + 3] = 255;
+    }
+    expect(applyScanAdjust((p, w, h, 50, 50, 50)), p);
+    final mid = 20 * 4; // value 120
+    expect(applyScanAdjust((p, w, h, 50, 90, 50))[mid], greaterThan(p[mid]));
+    expect(applyScanAdjust((p, w, h, 50, 10, 50))[mid], lessThan(p[mid]));
+    final dark = 4 * 4; // value 24
+    expect(applyScanAdjust((p, w, h, 90, 50, 50))[dark], lessThan(p[dark]));
+  });
 }

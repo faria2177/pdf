@@ -22,26 +22,40 @@ class ScanService {
     return dir;
   }
 
-  static Future<List<String>> _keep(List<String>? paths) async {
+  /// Whole camera photo behind each kept page (see [ScanImage.source]).
+  static final _sources = <String, String>{};
+  static String? sourceOf(String page) => _sources[page];
+
+  static Future<List<String>> _keep(List<String>? paths, [List<String>? sources]) async {
     if (paths == null || paths.isEmpty) return const [];
     final dir = await _scanDir();
     final out = <String>[];
     for (final (i, src) in paths.indexed) {
       if (src.isEmpty || !File(src).existsSync()) continue;
       final ext = p.extension(src).isEmpty ? '.jpg' : p.extension(src);
-      final dst = p.join(dir.path, 'scan_${DateTime.now().microsecondsSinceEpoch}_$i$ext');
+      final stamp = DateTime.now().microsecondsSinceEpoch;
+      final dst = p.join(dir.path, 'scan_${stamp}_$i$ext');
       await File(src).copy(dst);
       out.add(dst);
+      final raw = sources != null && i < sources.length ? sources[i] : null;
+      if (raw != null && raw.isNotEmpty && raw != src && File(raw).existsSync()) {
+        try {
+          final keep = p.join(dir.path, 'scan_${stamp}_${i}_photo${p.extension(raw).isEmpty ? '.jpg' : p.extension(raw)}');
+          await File(raw).copy(keep);
+          _sources[dst] = keep;
+        } catch (_) {}
+      }
     }
     return out;
   }
 
   /// Document scan (single or batch, chosen inside the camera).
   static Future<List<String>> scanDocuments(BuildContext context) async {
+    List<String>? sources;
     final paths = await Navigator.of(context).push<List<String>>(
-      MaterialPageRoute(builder: (_) => const CameraScreen()),
+      MaterialPageRoute(builder: (_) => CameraScreen(onOutputSourcePaths: (s) => sources = s)),
     );
-    return _keep(paths);
+    return _keep(paths, sources);
   }
 
   /// Card scan: [sides] = 2 captures Front then Back in one camera session.
@@ -74,10 +88,13 @@ class ScanService {
   }
 
   static void deleteQuietly(Iterable<String> paths) {
-    for (final path in paths) {
-      try {
-        File(path).deleteSync();
-      } catch (_) {}
+    for (final path in [...paths]) {
+      for (final f in [path, _sources.remove(path)]) {
+        if (f == null) continue;
+        try {
+          File(f).deleteSync();
+        } catch (_) {}
+      }
     }
   }
 }

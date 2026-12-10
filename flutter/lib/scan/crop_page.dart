@@ -1,6 +1,8 @@
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:material_ui/material_ui.dart';
 
@@ -25,6 +27,16 @@ class _CropPageState extends State<CropPage> {
   ui.Image? _img;
   late int _turns = widget.page.turns;
   late List<Offset> _q = widget.page.quad != null ? [...widget.page.quad!] : _rectQuad(widget.page.crop);
+
+  /// The whole camera photo is shown (not just the page cut from it), so a
+  /// page that was cut too small can be widened.
+  late final bool _fromPhoto = widget.page.source != null &&
+      widget.page.source != widget.page.path &&
+      File(widget.page.source!).existsSync();
+  String get _photo => _fromPhoto ? widget.page.source! : widget.page.path;
+
+  /// Room around the picture so corner handles on its edge are grabbable.
+  static const _pad = 24.0;
   List<Offset>? _auto; // detected outline, for snapping
   int? _handle; // 0..3 corners, 4..7 sides (side i = corner i -> i+1), 8 = move all
   Size _view = Size.zero;
@@ -36,10 +48,12 @@ class _CropPageState extends State<CropPage> {
   void initState() {
     super.initState();
     _load();
+    // On the whole photo start from the page found on it.
+    if (_fromPhoto) _autoDetect(quiet: true);
   }
 
   Future<void> _load() async {
-    final src = await decodeImageFile(widget.page.path, maxSide: 1600);
+    final src = await decodeImageFile(_photo, maxSide: 1600);
     final t = await transformImage(src, _turns, const Rect.fromLTWH(0, 0, 1, 1));
     src.dispose();
     if (!mounted) {
@@ -179,14 +193,15 @@ class _CropPageState extends State<CropPage> {
   }
 
   /// Finds the page's four corners on the photo.
-  Future<void> _autoDetect() async {
+  Future<void> _autoDetect({bool quiet = false}) async {
     if (_detecting) return;
     setState(() => _detecting = true);
     try {
-      final r = await DocumentEdges.detectSafeStillOutline(widget.page.path);
+      final r = await DocumentEdges.detectSafeStillOutline(_photo);
       final pts = r?.quad?.points;
       if (!mounted) return;
       if (pts == null || pts.length != 4) {
+        if (quiet) return;
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('No page edge found — drag the corners yourself')));
         return;
@@ -202,7 +217,7 @@ class _CropPageState extends State<CropPage> {
         _auto = [...q];
       });
     } catch (_) {
-      if (mounted) {
+      if (mounted && !quiet) {
         ScaffoldMessenger.of(context)
             .showSnackBar(const SnackBar(content: Text('Auto detection unavailable — drag the corners')));
       }
@@ -224,6 +239,8 @@ class _CropPageState extends State<CropPage> {
     widget.page
       ..turns = _turns
       ..version += 1;
+    // The page is now cut from the whole photo.
+    if (_fromPhoto) widget.page.path = widget.page.source!;
     if (isRect) {
       widget.page
         ..crop = Rect.fromPoints(_q[0], _q[2])
@@ -275,11 +292,17 @@ class _CropPageState extends State<CropPage> {
                     final focus = drag == null ? null : (drag < 8 ? _handles(_q)[drag] : null);
                     return Center(
                       child: GestureDetector(
-                        onPanStart: (d) => _start(d.localPosition),
+                        behavior: HitTestBehavior.opaque,
+                        // the handle under the finger where it went down, not
+                        // where the drag was recognised a few pixels later
+                        dragStartBehavior: DragStartBehavior.down,
+                        onPanStart: (d) => _start(d.localPosition - const Offset(_pad, _pad)),
                         onPanUpdate: _update,
                         onPanEnd: (_) => _end(),
                         onPanCancel: _end,
-                        child: SizedBox(
+                        child: Padding(
+                         padding: const EdgeInsets.all(_pad),
+                         child: SizedBox(
                           width: w,
                           height: h,
                           child: Stack(
@@ -303,6 +326,7 @@ class _CropPageState extends State<CropPage> {
                                 ),
                             ],
                           ),
+                         ),
                         ),
                       ),
                     );

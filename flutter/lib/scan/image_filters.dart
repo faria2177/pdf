@@ -327,26 +327,33 @@ Uint8List applyScanFilter((Uint8List, int, int, int) args) {
     case ScanFilter.original:
       break;
     case ScanFilter.enhance:
-      // CamScanner-style: neutral, evenly lit white paper; colours kept.
+      // CamScanner-style: neutral, evenly lit white paper; colours natural.
       _whiteBalance(p, w, h);
       _flattenLighting(p, w, h);
       _removeColourCast(p, w, h);
-      _documentContrast(p, w, h, hi: 236, maxLo: 130, gamma: 1.02, colourDark: .95, satBoost: .25);
+      _documentContrast(p, w, h, hi: 236, maxLo: 120, gamma: 1.0, colourDark: .96, satBoost: .15);
     case ScanFilter.magic:
+      // Brighter paper and crisper text than Auto Enhance; colours a touch
+      // richer but still true to the original.
+      _whiteBalance(p, w, h);
       _flattenLighting(p, w, h);
       _removeColourCast(p, w, h);
-      // paper (≈240) -> pure white, colours a little livelier than Auto Enhance
-      // (gentler than before: colours had looked too strong)
-      _documentContrast(p, w, h, hi: 232, maxLo: 140, gamma: 1.05, colourDark: .93, satBoost: .45);
+      _documentContrast(p, w, h, hi: 228, maxLo: 135, gamma: 1.06, colourDark: .94, satBoost: .3);
     case ScanFilter.noShadow:
       _flattenLighting(p, w, h);
       final (lo, _) = _percentiles(_luminance(p, w, h), 0.01, 0.99);
       _stretch(p, math.min(lo, 180), 245);
     case ScanFilter.gray:
+      // Shadows and uneven light out first (the dark corner of a phone
+      // shadow stayed dark before), then white paper and deep grey text.
+      _flattenLighting(p, w, h);
       final lum = _luminance(p, w, h);
-      final (lo, hi) = _percentiles(lum, 0.01, 0.98);
+      final (lo, _) = _percentiles(lum, 0.01, 0.98);
+      final black = math.min(lo, 110);
       for (var i = 0, j = 0; j < lum.length; i += 4, j++) {
-        final v = _clamp((lum[j] - lo) * 255 / math.max(1, hi - lo));
+        var t = ((lum[j] - black) / math.max(1, 232 - black)).clamp(0.0, 1.0);
+        t = math.pow(t, 1.12).toDouble();
+        final v = _clamp(t * 255);
         p[i] = v;
         p[i + 1] = v;
         p[i + 2] = v;
@@ -363,11 +370,55 @@ Uint8List applyScanFilter((Uint8List, int, int, int) args) {
         p[i + 2] = v;
       }
     case ScanFilter.lighten:
-      final (lo, hi) = _percentiles(_luminance(p, w, h), 0.005, 0.97);
-      _stretch(p, lo, hi, gamma: 0.75);
+      // Even, bright page with the colours kept: shadows out, paper white,
+      // mid-tones lifted (faint or dark photos become easy to read).
+      _whiteBalance(p, w, h);
+      _flattenLighting(p, w, h);
+      _removeColourCast(p, w, h);
+      final (lo, _) = _percentiles(_luminance(p, w, h), 0.005, 0.97);
+      _stretch(p, math.min(lo, 60), 236, gamma: 0.8);
   }
   for (var i = 3; i < p.length; i += 4) {
     p[i] = 255;
+  }
+  return p;
+}
+
+/// Brightness / Contrast / Details of the adjust panel, each 0..100 with 50
+/// = unchanged. Entry point for `compute`: (rgba, w, h, contrast,
+/// brightness, details). Returns a new buffer.
+Uint8List applyScanAdjust((Uint8List, int, int, int, int, int) args) {
+  final (src, w, h, contrast, brightness, details) = args;
+  final p = Uint8List.fromList(src);
+  final c = (contrast - 50) / 50; // -1..1
+  final b = (brightness - 50) / 50;
+  final k = c >= 0 ? 1 + c * 1.2 : 1 + c * .6;
+  final lut = Uint8List(256);
+  for (var v = 0; v < 256; v++) {
+    var x = v / 255;
+    // brightness: lift/lower mid-tones, keep black and white
+    if (b != 0) x = math.pow(x, b > 0 ? 1 / (1 + b * .9) : 1 + -b * .9).toDouble();
+    x = (x - .5) * k + .5;
+    lut[v] = _clamp(x * 255);
+  }
+  for (var i = 0; i < p.length; i += 4) {
+    p[i] = lut[p[i]];
+    p[i + 1] = lut[p[i + 1]];
+    p[i + 2] = lut[p[i + 2]];
+  }
+  final d = (details - 50) / 50;
+  if (d != 0) {
+    // unsharp mask (or a soft blur below 50) on a small radius
+    final r = math.max(1, math.max(w, h) ~/ 900);
+    final lum = _luminance(p, w, h);
+    final blur = _box(lum, w, h, r);
+    final amount = d > 0 ? d * 1.6 : d;
+    for (var i = 0, j = 0; j < lum.length; i += 4, j++) {
+      final delta = (lum[j] - blur[j]) * amount;
+      p[i] = _clamp(p[i] + delta);
+      p[i + 1] = _clamp(p[i + 1] + delta);
+      p[i + 2] = _clamp(p[i + 2] + delta);
+    }
   }
   return p;
 }

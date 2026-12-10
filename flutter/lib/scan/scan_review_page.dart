@@ -105,7 +105,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
     _paper = PaperSize.values.firstWhere((p) => p.name == prefs.getString('scan_paper'), orElse: () => PaperSize.a4);
     _quality =
         ScanQuality.values.firstWhere((q) => q.name == prefs.getString('scan_quality'), orElse: () => ScanQuality.balanced);
-    setState(() => _pages.addAll(widget.images.map((p) => ScanImage(p, filter: _defaultFilter))));
+    setState(() => _pages.addAll(widget.images.map((p) => ScanImage(p, filter: _defaultFilter)..source = ScanService.sourceOf(p))));
     _warm();
   }
 
@@ -204,6 +204,8 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
   // ------------------------------------------------------------------ actions
 
   Future<void> _setFilter(ScanFilter f, {bool all = false}) async {
+    // Tapping the filter already chosen opens its fine tuning (CamScanner).
+    if (!all && _current?.filter == f) return _openAdjust(_current!);
     final targets = all ? _pages : [_current!];
     for (final s in targets) {
       s.filter = f;
@@ -214,6 +216,170 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
     await prefs.setString('scan_filter', f.name);
     _defaultFilter = f;
     if (all && mounted) toast(context, '${f.label} applied to all ${_pages.length} pages');
+  }
+
+  // ------------------------------------------------------------------ adjust
+
+  ScanImage? _adjusting;
+  Uint8List? _adjBase; // filtered page without adjustments, preview size
+  int _adjW = 0, _adjH = 0;
+  ui.Image? _adjImg;
+  int _adjTab = 0; // 0 contrast, 1 brightness, 2 details
+  (int, int, int) _adjBefore = (50, 50, 50);
+  bool _adjRendering = false, _adjAgain = false;
+
+  Future<void> _openAdjust(ScanImage s) async {
+    if (_adjusting != null) return;
+    setState(() {
+      _adjusting = s;
+      _adjBefore = (s.contrast, s.brightness, s.details);
+    });
+    try {
+      final (rgba, w, h) = await renderScan(s, maxSide: 1100, adjust: false);
+      if (!mounted || _adjusting != s) return;
+      _adjBase = rgba;
+      _adjW = w;
+      _adjH = h;
+      await _renderAdjust();
+    } catch (e) {
+      if (mounted) {
+        toast(context, "Couldn't open adjust: $e");
+        setState(() => _adjusting = null);
+      }
+    }
+  }
+
+  int _adjValue(ScanImage s) => switch (_adjTab) { 0 => s.contrast, 1 => s.brightness, _ => s.details };
+
+  void _setAdjValue(ScanImage s, int v) {
+    setState(() {
+      switch (_adjTab) {
+        case 0:
+          s.contrast = v;
+        case 1:
+          s.brightness = v;
+        default:
+          s.details = v;
+      }
+    });
+    _renderAdjust();
+  }
+
+  Future<void> _renderAdjust() async {
+    final s = _adjusting, base = _adjBase;
+    if (s == null || base == null) return;
+    if (_adjRendering) {
+      _adjAgain = true;
+      return;
+    }
+    _adjRendering = true;
+    try {
+      do {
+        _adjAgain = false;
+        final out = s.adjusted ? await compute(applyScanAdjust, (base, _adjW, _adjH, s.contrast, s.brightness, s.details)) : base;
+        final img = await rgbaToImage(out, _adjW, _adjH);
+        if (!mounted || _adjusting != s) {
+          img.dispose();
+          return;
+        }
+        final old = _adjImg;
+        setState(() => _adjImg = img);
+        if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+      } while (_adjAgain);
+    } finally {
+      _adjRendering = false;
+    }
+  }
+
+  void _closeAdjust({required bool keep}) {
+    final s = _adjusting;
+    if (s == null) return;
+    if (!keep) {
+      s
+        ..contrast = _adjBefore.$1
+        ..brightness = _adjBefore.$2
+        ..details = _adjBefore.$3;
+    }
+    final changed = (s.contrast, s.brightness, s.details) != _adjBefore;
+    final old = _adjImg;
+    setState(() {
+      _adjusting = null;
+      _adjBase = null;
+      _adjImg = null;
+    });
+    if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    if (changed) _edited(s);
+  }
+
+  Widget _adjustPanel(ScanImage s, Color accent) {
+    Widget tab(int i, IconData icon, String label) {
+      final on = _adjTab == i;
+      return InkWell(
+        onTap: () => setState(() => _adjTab = i),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, color: on ? accent : Colors.white, size: 26),
+            const SizedBox(height: 4),
+            Text(label, style: TextStyle(color: on ? accent : Colors.white, fontSize: 13)),
+          ]),
+        ),
+      );
+    }
+
+    final v = _adjValue(s);
+    return Container(
+      color: Colors.black,
+      padding: const EdgeInsets.fromLTRB(8, 14, 8, 8),
+      child: SafeArea(
+        top: false,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Row(children: [
+            Expanded(
+              child: SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  activeTrackColor: accent,
+                  inactiveTrackColor: Colors.white24,
+                  thumbColor: accent,
+                  overlayColor: accent.withValues(alpha: .2),
+                  trackHeight: 3,
+                ),
+                child: Slider(
+                  value: v.toDouble(),
+                  max: 100,
+                  onChanged: (x) => _setAdjValue(s, x.round()),
+                ),
+              ),
+            ),
+            SizedBox(
+              width: 44,
+              child: Text('$v', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 18)),
+            ),
+            const SizedBox(width: 8),
+          ]),
+          const SizedBox(height: 10),
+          Row(children: [
+            IconButton(
+              tooltip: 'Cancel',
+              icon: const Icon(Icons.close, color: Colors.white, size: 28),
+              onPressed: () => _closeAdjust(keep: false),
+            ),
+            Expanded(
+              child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [
+                tab(0, Icons.contrast, 'Contrast'),
+                tab(1, Icons.light_mode, 'Brightness'),
+                tab(2, Icons.auto_awesome, 'Details'),
+              ]),
+            ),
+            IconButton(
+              tooltip: 'Apply',
+              icon: const Icon(Icons.check, color: Colors.white, size: 30),
+              onPressed: () => _closeAdjust(keep: true),
+            ),
+          ]),
+        ]),
+      ),
+    );
   }
 
   void _rotate(int dir) {
@@ -359,7 +525,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
       if (more.isEmpty || !mounted) return;
       final start = _pages.length;
       final f = ScanEffectChoice.take() ?? widget.initialFilter ?? _defaultFilter;
-      setState(() => _pages.addAll(more.map((p) => ScanImage(p, filter: f))));
+      setState(() => _pages.addAll(more.map((p) => ScanImage(p, filter: f)..source = ScanService.sourceOf(p))));
       _pageCtrl.jumpToPage(start);
     } catch (e) {
       if (mounted) toast(context, 'Scanner unavailable: $e');
@@ -376,6 +542,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
       ScanService.deleteQuietly([s.path]);
       s
         ..path = shot.first
+        ..source = ScanService.sourceOf(shot.first)
         ..turns = 0
         ..crop = const Rect.fromLTWH(0, 0, 1, 1)
         ..quad = null;
@@ -454,7 +621,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
   bool _exportBusy = false;
   bool _disposed = false;
 
-  String _exportKey(ScanImage s) => '${s.path}|${s.version}|${s.turns}|${s.crop}|${s.quad}|${s.filter.index}'
+  String _exportKey(ScanImage s) => '${s.path}|${s.version}|${s.turns}|${s.crop}|${s.quad}|${s.filter.index}|${s.contrast},${s.brightness},${s.details}'
       '|${_quality.name}|${_paper.name}|$_margins';
 
   @override
@@ -741,9 +908,10 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
     final cur = _current;
     final thumbs = cur == null ? null : _thumbs[cur];
     return PopScope(
-      canPop: _saved || _pages.isEmpty,
+      canPop: (_saved || _pages.isEmpty) && _adjusting == null,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
+        if (_adjusting != null) return _closeAdjust(keep: false);
         if (await confirm(context, 'Discard ${_pages.length} scanned page(s)?', ok: 'Discard', title: 'Leave scan?') &&
             context.mounted) {
           setState(() => _saved = true); // allow pop; files are deleted in dispose below
@@ -789,6 +957,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
                       children: [
                         PageView.builder(
                           controller: _pageCtrl,
+                          physics: _adjusting != null ? const NeverScrollableScrollPhysics() : null,
                           itemCount: _pages.length,
                           onPageChanged: (i) {
                             setState(() => _index = i);
@@ -796,9 +965,11 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
                           },
                           itemBuilder: (_, i) {
                             final s = _pages[i];
-                            final c = _previews[s];
-                            if (c == null) _preview(s);
-                            final stale = c != null && (c.version != s.version || c.filter != s.filter);
+                            final c0 = _previews[s];
+                            if (c0 == null) _preview(s);
+                            final adj = s == _adjusting ? _adjImg : null;
+                            final c = adj != null ? _Cached(s.version, s.filter, adj) : c0;
+                            final stale = adj == null && c != null && (c.version != s.version || c.filter != s.filter);
                             return Padding(
                               padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
                               child: Center(
@@ -838,6 +1009,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
                       ],
                     ),
                   ),
+                  if (_adjusting != null) _adjustPanel(_adjusting!, accent) else ...[
                   // Filter strip
                   Container(
                     color: panel,
@@ -924,6 +1096,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
                       ),
                     ),
                   ),
+                  ],
                 ],
               ),
       ),

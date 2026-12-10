@@ -23,8 +23,19 @@ class ScanImage {
   ScanFilter filter;
   int version = 0; // bumps on every edit (cache key)
 
-  ScanImage copy() =>
-      ScanImage(path, turns: turns, crop: crop, quad: quad == null ? null : [...quad!], filter: filter);
+  /// Adjust panel (tap the chosen filter): 0..100, 50 = unchanged.
+  int contrast = 50, brightness = 50, details = 50;
+  bool get adjusted => contrast != 50 || brightness != 50 || details != 50;
+
+  /// The whole camera photo this page was cut from (null: [path] is it).
+  /// Crop opens it, so a page cut too small can be widened again.
+  String? source;
+
+  ScanImage copy() => ScanImage(path, turns: turns, crop: crop, quad: quad == null ? null : [...quad!], filter: filter)
+    ..contrast = contrast
+    ..brightness = brightness
+    ..details = details
+    ..source = source;
 }
 
 /// Decodes [path] so its longest side is at most [maxSide].
@@ -204,7 +215,7 @@ Future<ui.Image> warpQuad(ui.Image img, List<Offset> quad, {int maxSide = 1 << 3
 }
 
 /// Fully processed page (rotate, crop, filter) as RGBA.
-Future<(Uint8List, int, int)> renderScan(ScanImage s, {int maxSide = 2400, ScanFilter? filter}) async {
+Future<(Uint8List, int, int)> renderScan(ScanImage s, {int maxSide = 2400, ScanFilter? filter, bool adjust = true}) async {
   final q = s.quad;
   // The page is only part of the photo: read the photo bigger so the
   // straightened page itself gets the full resolution (sharper text).
@@ -226,12 +237,13 @@ Future<(Uint8List, int, int)> renderScan(ScanImage s, {int maxSide = 2400, ScanF
   final w = t.width, h = t.height;
   t.dispose();
   final f = filter ?? s.filter;
-  if (f == ScanFilter.original) return (rgba, w, h);
-  return (await compute(applyScanFilter, (rgba, w, h, f.index)), w, h);
+  final filtered = f == ScanFilter.original ? rgba : await compute(applyScanFilter, (rgba, w, h, f.index));
+  if (!adjust || !s.adjusted) return (filtered, w, h);
+  return (await compute(applyScanAdjust, (filtered, w, h, s.contrast, s.brightness, s.details)), w, h);
 }
 
-Future<ui.Image> renderScanImage(ScanImage s, {int maxSide = 1400, ScanFilter? filter}) async {
-  final (rgba, w, h) = await renderScan(s, maxSide: maxSide, filter: filter);
+Future<ui.Image> renderScanImage(ScanImage s, {int maxSide = 1400, ScanFilter? filter, bool adjust = true}) async {
+  final (rgba, w, h) = await renderScan(s, maxSide: maxSide, filter: filter, adjust: adjust);
   return rgbaToImage(rgba, w, h);
 }
 
