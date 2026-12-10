@@ -128,15 +128,70 @@ List<Offset> rotateQuad(List<Offset> q, {required bool cw}) => [
       for (final p in q) cw ? Offset(1 - p.dy, p.dx) : Offset(p.dy, 1 - p.dx),
     ];
 
-Future<ui.Image> warpQuad(ui.Image img, List<Offset> quad) async {
+/// Real width ÷ height of the flat page whose corners (pixels, TL TR BR BL)
+/// are [p] in a photo of [iw]×[ih]: Zhang & He, "Whiteboard scanning and
+/// image enhancement" (2007), with a phone camera's focal length of about
+/// 0.75 × the photo's long side and the optical centre in the middle. The
+/// far edge of a tilted page looks shorter; averaging the side lengths
+/// therefore squashed pages photographed at an angle.
+double? perspectiveRatio(List<Offset> p, double iw, double ih) {
+  if (p.length != 4 || iw <= 0 || ih <= 0) return null;
+  final u0 = iw / 2, v0 = ih / 2;
+  List<double> lift(Offset o) => [o.dx - u0, o.dy - v0, 1.0];
+  List<double> cross(List<double> a, List<double> b) =>
+      [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  double dot(List<double> a, List<double> b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  final m1 = lift(p[0]), m2 = lift(p[1]), m4 = lift(p[2]), m3 = lift(p[3]);
+  final d2 = dot(cross(m2, m4), m3), d3 = dot(cross(m3, m4), m2);
+  if (d2.abs() < 1e-9 || d3.abs() < 1e-9) return null;
+  final k2 = dot(cross(m1, m4), m3) / d2, k3 = dot(cross(m1, m4), m2) / d3;
+  if (!k2.isFinite || !k3.isFinite || k2 <= 0 || k3 <= 0) return null;
+  final n2 = [for (var i = 0; i < 3; i++) k2 * m2[i] - m1[i]];
+  final n3 = [for (var i = 0; i < 3; i++) k3 * m3[i] - m1[i]];
+  final f = 0.75 * math.max(iw, ih);
+  final f2 = f * f;
+  final w2 = (n2[0] * n2[0] + n2[1] * n2[1]) / f2 + n2[2] * n2[2];
+  final h2 = (n3[0] * n3[0] + n3[1] * n3[1]) / f2 + n3[2] * n3[2];
+  if (w2 <= 0 || h2 <= 0) return null;
+  final r = math.sqrt(w2 / h2);
+  return r.isFinite && r > 0 ? r : null;
+}
+
+/// A4, Letter, ID card, Legal (portrait height ÷ width).
+const _paperRatios = [1.41421, 1.29412, 1.58577, 1.64706];
+
+/// Pixel size of the straightened page: true proportions (snapped to a
+/// standard paper within 2 %), area of the longest sides.
+Size straightenedSize(List<Offset> p, double iw, double ih) {
+  final w = math.max(math.max((p[1] - p[0]).distance, (p[2] - p[3]).distance), 8.0);
+  final h = math.max(math.max((p[3] - p[0]).distance, (p[2] - p[1]).distance), 8.0);
+  final naive = w / h;
+  final est = perspectiveRatio(p, iw, ih);
+  if (est == null) return Size(w, h);
+  var r = est.clamp(naive / 1.25, naive * 1.25).toDouble();
+  for (final s in _paperRatios) {
+    for (final c in [s, 1 / s]) {
+      if ((r / c - 1).abs() <= 0.02) {
+        r = c;
+        break;
+      }
+    }
+  }
+  final area = w * h;
+  return Size(math.sqrt(area * r), math.sqrt(area / r));
+}
+
+Future<ui.Image> warpQuad(ui.Image img, List<Offset> quad, {int maxSide = 1 << 30}) async {
   final iw = img.width.toDouble(), ih = img.height.toDouble();
   final p = [for (final q in quad) Offset(q.dx * iw, q.dy * ih)];
-  final w = math.max(((p[1] - p[0]).distance + (p[2] - p[3]).distance) / 2, 8.0);
-  final h = math.max(((p[3] - p[0]).distance + (p[2] - p[1]).distance) / 2, 8.0);
-  final ow = w.round(), oh = h.round();
+  var size = straightenedSize(p, iw, ih);
+  final long = math.max(size.width, size.height);
+  if (long > maxSide) size = size * (maxSide / long);
+  final ow = math.max(8, size.width.round()), oh = math.max(8, size.height.round());
   final hm = homography(p, [Offset.zero, Offset(ow.toDouble(), 0), Offset(ow.toDouble(), oh.toDouble()), Offset(0, oh.toDouble())]);
   final rec = ui.PictureRecorder();
   final canvas = Canvas(rec);
+  canvas.drawRect(Rect.fromLTWH(0, 0, ow.toDouble(), oh.toDouble()), Paint()..color = Colors.white);
   if (hm != null) {
     final [a, b, c, d, e, f, g, hh] = hm;
     // 3x3 projective matrix embedded in a column-major 4x4
@@ -148,12 +203,20 @@ Future<ui.Image> warpQuad(ui.Image img, List<Offset> quad) async {
 
 /// Fully processed page (rotate, crop, filter) as RGBA.
 Future<(Uint8List, int, int)> renderScan(ScanImage s, {int maxSide = 2400, ScanFilter? filter}) async {
-  final src = await decodeImageFile(s.path, maxSide: maxSide);
-  var t = await transformImage(src, s.turns, s.quad != null ? const Rect.fromLTWH(0, 0, 1, 1) : s.crop);
-  src.dispose();
   final q = s.quad;
+  // The page is only part of the photo: read the photo bigger so the
+  // straightened page itself gets the full resolution (sharper text).
+  var decodeSide = maxSide;
   if (q != null && q.length == 4) {
-    final warped = await warpQuad(t, q);
+    final xs = q.map((o) => o.dx), ys = q.map((o) => o.dy);
+    final span = math.max(xs.reduce(math.max) - xs.reduce(math.min), ys.reduce(math.max) - ys.reduce(math.min));
+    decodeSide = math.min(4096, (maxSide / span.clamp(0.4, 1.0)).round());
+  }
+  final src = await decodeImageFile(s.path, maxSide: decodeSide);
+  var t = await transformImage(src, s.turns, q != null ? const Rect.fromLTWH(0, 0, 1, 1) : s.crop);
+  src.dispose();
+  if (q != null && q.length == 4) {
+    final warped = await warpQuad(t, q, maxSide: maxSide);
     t.dispose();
     t = warped;
   }

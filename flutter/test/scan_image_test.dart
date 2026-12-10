@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:pdf_studio/scan/scan_image.dart';
@@ -34,5 +36,40 @@ void main() {
       expect((q[i] - start[i]).distance, lessThan(1e-9));
     }
     expect(rotateQuad(rotateQuad(start, cw: true), cw: false)[2], start[2]);
+  });
+
+  group('straightened page proportions', () {
+    // A flat page photographed by a pinhole camera (focal 0.75 × long side,
+    // centre in the middle), tilted [tilt] degrees about its horizontal axis.
+    List<Offset> photo(double pw, double ph, double tiltDeg, {double turnDeg = 0}) {
+      const iw = 4000.0, ih = 3000.0, f = 3000.0;
+      final t = tiltDeg * math.pi / 180, r = turnDeg * math.pi / 180;
+      Offset project(double x, double y) {
+        // page plane: x right, y down; rotate about x (tilt) then about z (turn)
+        final y1 = y * math.cos(t), z1 = y * math.sin(t) + 700;
+        final x2 = x * math.cos(r) - y1 * math.sin(r), y2 = x * math.sin(r) + y1 * math.cos(r);
+        return Offset(iw / 2 + f * x2 / z1, ih / 2 + f * y2 / z1);
+      }
+      return [project(-pw / 2, -ph / 2), project(pw / 2, -ph / 2), project(pw / 2, ph / 2), project(-pw / 2, ph / 2)];
+    }
+
+    for (final tilt in [0.0, 25.0, 40.0]) {
+      test('A4 tilted $tilt° keeps 1:1.414', () {
+        final s = straightenedSize(photo(210, 297, tilt, turnDeg: 8), 4000, 3000);
+        expect(s.height / s.width, closeTo(1.41421, 0.01));
+      });
+    }
+
+    test('odd page (not a standard size) gets its own true shape', () {
+      final s = straightenedSize(photo(200, 260, 35), 4000, 3000);
+      expect(s.height / s.width, closeTo(1.3, 0.03));
+    });
+
+    test('averaging the sides would have squashed it', () {
+      final p = photo(210, 297, 40);
+      final naiveH = ((p[3] - p[0]).distance + (p[2] - p[1]).distance) / 2;
+      final naiveW = ((p[1] - p[0]).distance + (p[2] - p[3]).distance) / 2;
+      expect(naiveH / naiveW, lessThan(1.3));
+    });
   });
 }
