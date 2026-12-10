@@ -83,4 +83,17 @@ internal object NativePdfCodec {
     } catch (_: Throwable) {
         null
     }
+
+    /** JPEG of an RGBA buffer through the platform encoder (fast, native). */
+    fun rgbaJpeg(rgba: ByteArray, width: Int, height: Int, quality: Int): ByteArray? = try {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        // ARGB_8888 keeps its bytes in R, G, B, A order in memory.
+        bitmap.copyPixelsFromBuffer(java.nio.ByteBuffer.wrap(rgba, 0, width * height * 4))
+        val stream = ByteArrayOutputStream(width * height / 4)
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(10, 100), stream)
+        bitmap.recycle()
+        stream.toByteArray()
+    } catch (_: Throwable) {
+        null
+    }
 }

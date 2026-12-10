@@ -111,6 +111,8 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
 
   @override
   void dispose() {
+    _disposed = true;
+    _exportTimer?.cancel();
     _pageCtrl.dispose();
     for (final c in _previews.values) {
       c.image.dispose();
@@ -444,43 +446,104 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
     return rgbaToJpeg(rgba, w, h, _quality.jpeg);
   }
 
+  // Finished PDF pages are made in the background while the pages are being
+  // looked at, so Save PDF is (nearly) instant. Key = everything that changes
+  // the page picture.
+  final Map<String, Future<(Uint8List, double, double)>> _exportCache = {};
+  Timer? _exportTimer;
+  bool _exportBusy = false;
+  bool _disposed = false;
+
+  String _exportKey(ScanImage s) => '${s.path}|${s.version}|${s.turns}|${s.crop}|${s.quad}|${s.filter.index}'
+      '|${_quality.name}|${_paper.name}|$_margins';
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _scheduleExportWarm();
+  }
+
+  void _scheduleExportWarm() {
+    _exportTimer?.cancel();
+    _exportTimer = Timer(const Duration(milliseconds: 900), _warmExport);
+  }
+
+  Future<void> _warmExport() async {
+    if (_exportBusy || _disposed) return;
+    _exportBusy = true;
+    try {
+      final live = {for (final pg in _pages) _exportKey(pg)};
+      _exportCache.removeWhere((k, _) => !live.contains(k));
+      for (final pg in [..._pages]) {
+        if (_disposed) return;
+        final k = _exportKey(pg);
+        if (_exportCache.containsKey(k)) continue;
+        final f = _pageForPdf(pg.copy());
+        _exportCache[k] = f;
+        try {
+          await f;
+        } catch (_) {
+          _exportCache.remove(k);
+        }
+      }
+    } finally {
+      _exportBusy = false;
+    }
+  }
+
+  /// One finished page: JPEG and its PDF size in points.
+  Future<(Uint8List, double, double)> _pageForPdf(ScanImage page) async {
+    final (rgba, w, h) = await renderScan(page, maxSide: _quality.maxSide);
+    if (_paper == PaperSize.auto) {
+      final pw = w > h ? 842.0 : 595.0;
+      return (await rgbaToJpeg(rgba, w, h, _quality.jpeg), pw, pw * h / w);
+    }
+    final landscape = w > h;
+    final pw = landscape ? _paper.h! : _paper.w!;
+    final ph = landscape ? _paper.w! : _paper.h!;
+    final scale = _quality.dpi / 72;
+    final cw = (pw * scale).round(), ch = (ph * scale).round();
+    final margin = _margins ? 28 * scale : 0.0;
+    final img = await rgbaToImage(rgba, w, h);
+    final rec = ui.PictureRecorder();
+    final canvas = Canvas(rec);
+    canvas.drawRect(Rect.fromLTWH(0, 0, cw.toDouble(), ch.toDouble()), Paint()..color = Colors.white);
+    final boxW = cw - margin * 2, boxH = ch - margin * 2;
+    final sc = (boxW / w) < (boxH / h) ? boxW / w : boxH / h;
+    final dw = w * sc, dh = h * sc;
+    canvas.drawImageRect(
+      img,
+      Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
+      Rect.fromLTWH((cw - dw) / 2, (ch - dh) / 2, dw, dh),
+      Paint()..filterQuality = FilterQuality.high,
+    );
+    img.dispose();
+    final pic = await rec.endRecording().toImage(cw, ch);
+    try {
+      return (await imageToJpeg(pic, _quality.jpeg), pw.toDouble(), ph.toDouble());
+    } finally {
+      pic.dispose();
+    }
+  }
+
   Future<Uint8List> _buildPdf(ProgressUpdate update) async {
+    _exportTimer?.cancel();
     final docs = <PdfDocument>[];
     try {
-      for (var i = 0; i < _pages.length; i++) {
-        update('Processing page ${i + 1} of ${_pages.length}', (i + 1) / _pages.length * 0.9);
-        final (rgba, w, h) = await renderScan(_pages[i], maxSide: _quality.maxSide);
-        Uint8List jpeg;
-        double pw, ph;
-        if (_paper == PaperSize.auto) {
-          pw = w > h ? 842 : 595;
-          ph = pw * h / w;
-          jpeg = await rgbaToJpeg(rgba, w, h, _quality.jpeg);
-        } else {
-          final landscape = w > h;
-          pw = landscape ? _paper.h! : _paper.w!;
-          ph = landscape ? _paper.w! : _paper.h!;
-          final scale = _quality.dpi / 72;
-          final cw = (pw * scale).round(), ch = (ph * scale).round();
-          final margin = _margins ? 28 * scale : 0.0;
-          final img = await rgbaToImage(rgba, w, h);
-          final rec = ui.PictureRecorder();
-          final canvas = Canvas(rec);
-          canvas.drawRect(Rect.fromLTWH(0, 0, cw.toDouble(), ch.toDouble()), Paint()..color = Colors.white);
-          final boxW = cw - margin * 2, boxH = ch - margin * 2;
-          final s = (boxW / w) < (boxH / h) ? boxW / w : boxH / h;
-          final dw = w * s, dh = h * s;
-          canvas.drawImageRect(
-            img,
-            Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()),
-            Rect.fromLTWH((cw - dw) / 2, (ch - dh) / 2, dw, dh),
-            Paint()..filterQuality = FilterQuality.high,
-          );
-          img.dispose();
-          final page = await rec.endRecording().toImage(cw, ch);
-          jpeg = await imageToJpeg(page, _quality.jpeg);
-          page.dispose();
+      final n = _pages.length;
+      Future<(Uint8List, double, double)> page(int i) =>
+          _exportCache[_exportKey(_pages[i])] ??= _pageForPdf(_pages[i].copy());
+      for (var i = 0; i < n; i++) {
+        update('Processing page ${i + 1} of $n', (i + 1) / n * 0.9);
+        if (i + 1 < n) unawaited(page(i + 1).then((_) {}, onError: (_) {})); // next one alongside
+        (Uint8List, double, double) r;
+        try {
+          r = await page(i);
+        } catch (_) {
+          _exportCache.remove(_exportKey(_pages[i]));
+          r = await page(i);
         }
+        final (jpeg, pw, ph) = r;
         docs.add(await PdfDocument.createFromJpegData(jpeg, width: pw, height: ph, sourceName: 'scan_$i'));
       }
       update('Writing PDF…', null);

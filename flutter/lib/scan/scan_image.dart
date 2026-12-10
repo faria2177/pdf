@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel, MissingPluginException;
 import 'package:jpeg_encode/jpeg_encode.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -174,7 +175,25 @@ Uint8List _jpeg((Uint8List, int, int, int) a) {
   return JpegEncoder().compress(rgba, w, h, q);
 }
 
-Future<Uint8List> rgbaToJpeg(Uint8List rgba, int w, int h, int quality) => compute(_jpeg, (rgba, w, h, quality));
+const _codec = MethodChannel('doclens/methods');
+bool _nativeJpeg = true;
+
+/// JPEG of an RGBA buffer: Android's own encoder (libjpeg-turbo, many times
+/// faster), the Dart encoder in an isolate as fallback.
+Future<Uint8List> rgbaToJpeg(Uint8List rgba, int w, int h, int quality) async {
+  if (_nativeJpeg && Platform.isAndroid) {
+    try {
+      final r = await _codec.invokeMethod<Uint8List>(
+          'nativeRgbaJpeg', {'rgba': rgba, 'width': w, 'height': h, 'quality': quality});
+      if (r != null && r.isNotEmpty) return r;
+    } on MissingPluginException {
+      _nativeJpeg = false;
+    } catch (_) {
+      // fall through to Dart
+    }
+  }
+  return compute(_jpeg, (rgba, w, h, quality));
+}
 
 Future<Uint8List> imageToJpeg(ui.Image img, int quality) async {
   final rgba = await imageToRgba(img);

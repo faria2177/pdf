@@ -304,6 +304,17 @@ class DoclensPlugin :
                     mainHandler.post { result.success(out) }
                 }
             }
+            "nativeRgbaJpeg" -> {
+                val rgba = call.argument<ByteArray>("rgba")
+                val w = call.argument<Int>("width") ?: 0
+                val h = call.argument<Int>("height") ?: 0
+                val quality = call.argument<Int>("quality") ?: 85
+                if (rgba == null || w <= 0 || h <= 0 || rgba.size < w * h * 4) { result.success(null); return }
+                stillImageExecutor.execute {
+                    val out = NativePdfCodec.rgbaJpeg(rgba, w, h, quality)
+                    mainHandler.post { result.success(out) }
+                }
+            }
             "nativePaperRegion" -> {
                 val path = call.argument<String>("imagePath")
                 if (path == null) { result.success(null); return }
