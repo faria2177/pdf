@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 
+import '../services/pdf_open.dart';
 import 'dialogs.dart';
 import 'tool_widgets.dart';
 
@@ -464,4 +465,38 @@ class _RingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_RingPainter old) => false;
+}
+
+/// The scanning look before a converter opens: the chosen document is shown
+/// under the laser for a few seconds ("Converting with AI") while it is
+/// opened and its text read, then the converter's own page follows.
+/// False when the person backed out.
+Future<bool> playLaserIntro(BuildContext context, {required String path, required String name}) async {
+  PdfDocument? doc;
+  try {
+    doc = await openPdfDocument(context, path);
+  } catch (_) {
+    return true; // can't show the page: go straight on
+  }
+  if (!context.mounted) {
+    await doc.dispose();
+    return false;
+  }
+  final d = doc;
+  final ok = await runWithLaser<bool>(context, name, (update) async {
+    update('Reading the document…');
+    final watch = Stopwatch()..start();
+    // warm up what the converter will need anyway
+    for (var i = 0; i < d.pages.length && i < 3; i++) {
+      try {
+        await d.pages[i].loadText();
+      } catch (_) {}
+    }
+    update('Finding tables and text…');
+    final left = const Duration(milliseconds: 3600) - watch.elapsed;
+    if (left > Duration.zero) await Future<void>.delayed(left);
+    return true;
+  }, doc: d, name: name, style: LaserStyle.ai);
+  await d.dispose();
+  return ok == true;
 }

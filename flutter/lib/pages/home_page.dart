@@ -8,6 +8,7 @@ import '../services/file_service.dart';
 import '../services/intent_service.dart';
 import '../services/recent_store.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/laser_convert.dart';
 import '../widgets/organize_dialogs.dart';
 import '../widgets/share_small.dart';
 
@@ -453,7 +454,12 @@ class _HomePageState extends State<HomePage> {
       ]),
       ToolSection('Convert', [
         HomeTool(Icons.description_outlined, 'To Word', () => _source(Icons.description_outlined, 'To Word', 'Convert PDF to an editable Word document, keeping the layout as close as possible.', (ctx, f) => _pushIn(ctx, PdfToWordPage(path: f.first.path, name: f.first.name)))),
-        HomeTool(Icons.table_chart_outlined, 'To Excel', () => _source(Icons.table_chart_outlined, 'To Excel', 'Turn tables in a PDF into an Excel sheet you can sort and calculate with.', (ctx, f) => _pushIn(ctx, PdfToExcelPage(path: f.first.path, name: f.first.name))), tone: 1),
+        HomeTool(Icons.table_chart_outlined, 'To Excel', () => _source(Icons.table_chart_outlined, 'To Excel', 'Turn tables in a PDF into an Excel sheet you can sort and calculate with.', (ctx, f) async {
+          // the laser "scan" of the chosen file first, then the options
+          if (await playLaserIntro(ctx, path: f.first.path, name: f.first.name) && ctx.mounted) {
+            await _pushIn(ctx, PdfToExcelPage(path: f.first.path, name: f.first.name));
+          }
+        }), tone: 1),
         HomeTool(Icons.slideshow_outlined, 'To PPT', () => _source(Icons.slideshow_outlined, 'To PPT', 'Turn every page into a PowerPoint slide.', (ctx, f) => _pushIn(ctx, ExportPage(path: f.first.path, name: f.first.name, kind: ExportKind.pptx))),
             tone: 2),
         HomeTool(Icons.photo_library_outlined, 'PDF to Images', () => _source(Icons.photo_library_outlined, 'PDF to Images', 'Save each page as a high-quality picture.', (ctx, f) => _pushIn(ctx, PdfToImagesPage(path: f.first.path, name: f.first.name)))),
