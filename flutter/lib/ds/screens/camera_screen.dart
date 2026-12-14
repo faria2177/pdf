@@ -923,20 +923,147 @@ class _CameraScreenState extends State<CameraScreen> {
               ),
             )
           else if (_processingGallery)
-            const Positioned.fill(
-              child: ColoredBox(
-                color: Color(0xBB000000),
-                child: Center(
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    CircularProgressIndicator(color: dsTeal),
-                    SizedBox(height: 16),
-                    Text('Detecting document edges & auto-cropping…',
-                        style: TextStyle(color: Colors.white)),
-                  ]),
-                ),
-              ),
-            ),
+            // No text: a card (or page) outline with a laser sweeping over it.
+            Positioned.fill(child: _ScanningOverlay(card: widget.cardMode)),
         ]),
       );
 
+}
+
+/// Shown while captured pictures are cropped: a dimmed screen, a glowing
+/// outline of an ID card (or a page) with corner marks, and a laser line
+/// going up and down over it.
+class _ScanningOverlay extends StatefulWidget {
+  const _ScanningOverlay({required this.card});
+  final bool card;
+
+  @override
+  State<_ScanningOverlay> createState() => _ScanningOverlayState();
+}
+
+class _ScanningOverlayState extends State<_ScanningOverlay> with SingleTickerProviderStateMixin {
+  late final AnimationController _c =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 1500))..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: const Color(0xC8000000),
+      child: LayoutBuilder(builder: (context, c) {
+        final ratio = widget.card ? 1 / 1.586 : 1.414; // height / width
+        var w = c.maxWidth * (widget.card ? .78 : .62);
+        var h = w * ratio;
+        if (h > c.maxHeight * .6) {
+          h = c.maxHeight * .6;
+          w = h / ratio;
+        }
+        return Center(
+          child: SizedBox(
+            width: w,
+            height: h,
+            child: AnimatedBuilder(
+              animation: _c,
+              builder: (_, _) => CustomPaint(
+                painter: _ScanningPainter(Curves.easeInOutSine.transform(_c.value), card: widget.card),
+              ),
+            ),
+          ),
+        );
+      }),
+    );
+  }
+}
+
+class _ScanningPainter extends CustomPainter {
+  _ScanningPainter(this.t, {required this.card});
+  final double t;
+  final bool card;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = RRect.fromRectAndRadius(Offset.zero & size, Radius.circular(card ? 14 : 6));
+    // faint body + outline
+    canvas.drawRRect(r, Paint()..color = dsTeal.withValues(alpha: .07));
+    canvas.drawRRect(
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = dsTeal.withValues(alpha: .45),
+    );
+    // corner marks
+    final corner = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round
+      ..color = dsTeal;
+    final l = size.shortestSide * .16;
+    final w = size.width, h = size.height;
+    for (final (o, dx, dy) in [
+      (Offset.zero, 1.0, 1.0),
+      (Offset(w, 0), -1.0, 1.0),
+      (Offset(w, h), -1.0, -1.0),
+      (Offset(0, h), 1.0, -1.0),
+    ]) {
+      canvas.drawLine(o, o + Offset(l * dx, 0), corner);
+      canvas.drawLine(o, o + Offset(0, l * dy), corner);
+    }
+    // the card's own lines (photo box, text rows) as hints
+    if (card) {
+      final hint = Paint()..color = Colors.white.withValues(alpha: .12);
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(Rect.fromLTWH(w * .07, h * .22, w * .24, h * .56), const Radius.circular(4)), hint);
+      for (var i = 0; i < 4; i++) {
+        canvas.drawRRect(
+            RRect.fromRectAndRadius(Rect.fromLTWH(w * .38, h * (.26 + i * .14), w * (i.isEven ? .5 : .38), h * .06),
+                const Radius.circular(3)),
+            hint);
+      }
+    } else {
+      final hint = Paint()..color = Colors.white.withValues(alpha: .12);
+      for (var i = 0; i < 9; i++) {
+        canvas.drawRRect(
+            RRect.fromRectAndRadius(Rect.fromLTWH(w * .1, h * (.1 + i * .09), w * (i % 3 == 2 ? .5 : .8), h * .025),
+                const Radius.circular(2)),
+            hint);
+      }
+    }
+    // laser: glow trail behind the line, the way it is moving
+    final y = 4 + (h - 8) * t;
+    canvas.save();
+    canvas.clipRRect(r);
+    final trail = h * .22;
+    final band = Rect.fromLTRB(0, y - trail, w, y);
+    canvas.drawRect(
+      band,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [dsTeal.withValues(alpha: 0), dsTeal.withValues(alpha: .35)],
+        ).createShader(band),
+    );
+    canvas.restore();
+    canvas.drawRect(
+      Rect.fromLTWH(-6, y - 3, w + 12, 6),
+      Paint()
+        ..color = dsTeal.withValues(alpha: .6)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(-6, y - 1, w + 12, 2),
+      Paint()
+        ..shader = LinearGradient(colors: [dsTeal, Colors.white, Colors.white, dsTeal], stops: const [0, .3, .7, 1])
+            .createShader(Rect.fromLTWH(-6, y - 1, w + 12, 2)),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ScanningPainter old) => old.t != t || old.card != card;
 }
