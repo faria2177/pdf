@@ -10,7 +10,7 @@ import 'reminders_page.dart';
 import '../editor/pdf_editor_page.dart';
 import '../editor/smart_erase_page.dart';
 import '../scan/image_filters.dart';
-import '../scan/scan_image.dart';
+import '../scan/scan_review_page.dart';
 import '../scan/scan_service.dart';
 import '../services/file_service.dart';
 import '../services/pdf_open.dart';
@@ -200,31 +200,18 @@ class _DocumentPageState extends State<DocumentPage> {
   }
 
   /// Scan more pages (camera or gallery) and add them at the end.
+  /// Add: camera → the scan review (filters, crop…) → ✓ adds the new pages
+  /// at the end of this document (CamScanner's flow).
   Future<void> _addPages() async {
     final shots = await ScanService.scanDocuments(context);
-    final chosen = ScanEffectChoice.take() ?? ScanFilter.enhance;
     if (shots.isEmpty || !mounted) return;
-    final doc = _doc!;
-    final added = <PdfDocument>[];
-    final ok = await withProgress(context, 'Adding ${shots.length} page${shots.length == 1 ? '' : 's'}…', () async {
-      final width = doc.pages.isEmpty ? 595.0 : doc.pages.first.width;
-      for (final shot in shots) {
-        final img = await renderScanImage(ScanImage(shot, filter: chosen), maxSide: 2000);
-        final jpeg = await imageToJpeg(img, 88);
-        final h = width * img.height / img.width;
-        img.dispose();
-        added.add(await PdfDocument.createFromJpegData(jpeg, width: width, height: h, sourceName: 'add_${added.length}'));
-      }
-      return true;
-    });
-    ScanService.deleteQuietly(shots);
-    if (ok != true || !mounted) {
-      for (final d in added) {
-        await d.dispose();
-      }
-      return;
-    }
-    await _rewrite([...doc.pages, for (final d in added) d.pages.first], 'Saving…', extra: added);
+    final chosen = ScanEffectChoice.take() ?? ScanFilter.enhance;
+    final bytes = await Navigator.of(context).push<Uint8List>(MaterialPageRoute(
+      builder: (_) => ScanReviewPage(images: shots, initialFilter: chosen, append: true),
+    ));
+    if (bytes == null || !mounted || _doc == null) return;
+    final added = await PdfDocument.openData(bytes, sourceName: 'added.pdf');
+    await _rewrite([..._doc!.pages, ...added.pages], 'Saving…', extra: [added]);
   }
 
   // ------------------------------------------------------------ arrange
@@ -471,8 +458,10 @@ class _DocumentPageState extends State<DocumentPage> {
                       crossAxisSpacing: 14,
                       childAspectRatio: .66,
                     ),
-                    itemCount: _count,
-                    itemBuilder: (context, i) => _arranging ? _arrangeTile(doc, i, scheme) : _tile(doc, i, scheme),
+                    itemCount: _count + (_arranging || _selecting ? 0 : 1),
+                    itemBuilder: (context, i) => i >= _count
+                        ? _addTile(scheme)
+                        : (_arranging ? _arrangeTile(doc, i, scheme) : _tile(doc, i, scheme)),
                   ),
       ),
     );
@@ -618,6 +607,28 @@ class _DocumentPageState extends State<DocumentPage> {
     );
   }
 
+  /// Last grid cell: scan more pages into this document.
+  Widget _addTile(ColorScheme scheme) => Column(children: [
+        Expanded(
+          child: Material(
+            color: scheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(8),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: _addPages,
+              child: Center(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(Icons.add_a_photo_outlined, size: 36, color: scheme.onSurfaceVariant),
+                  const SizedBox(height: 8),
+                  Text('Add Pages', style: TextStyle(color: scheme.onSurfaceVariant)),
+                ]),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 22),
+      ]);
+
   Widget _tile(PdfDocument doc, int i, ColorScheme scheme) {
     final page = doc.pages[i];
     final picked = _selected.contains(i);
@@ -709,9 +720,10 @@ class _DocumentPageState extends State<DocumentPage> {
 
   Widget _actions() => _bar([
         (Icons.add_a_photo_outlined, 'Add', _addPages),
-        (Icons.edit_document, 'Edit PDF', () => _push(PdfEditorPage(path: _path, name: _name))),
+        (Icons.edit_document, 'Edit', () => _push(PdfEditorPage(path: _path, name: _name))),
         (Icons.share_outlined, 'Share', () => FileService.shareFiles([(_path, _name)])),
         (Icons.description_outlined, 'To Word', () => _push(PdfToWordPage(path: _path, name: _name))),
+        (Icons.draw_outlined, 'Sign', () => _push(PdfEditorPage(path: _path, name: _name, mode: EditorMode.sign))),
         (Icons.more_vert, 'More', _more),
       ]);
 

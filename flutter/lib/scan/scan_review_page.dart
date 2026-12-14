@@ -5,11 +5,14 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show compute;
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../ds/services/scan_effect_choice.dart';
-import '../pages/home_page.dart' show openPdfInViewer;
+import '../pages/document_page.dart';
+import '../pages/tools/extract_text_page.dart';
 import '../pages/tools/ocr_page.dart';
 import '../services/file_service.dart';
 import '../services/recent_store.dart';
@@ -56,8 +59,12 @@ class _Cached {
 
 /// CamScanner-style review screen after capturing pages.
 class ScanReviewPage extends StatefulWidget {
-  const ScanReviewPage({required this.images, this.initialFilter, super.key});
+  const ScanReviewPage({required this.images, this.initialFilter, this.append = false, super.key});
   final List<String> images;
+
+  /// Pages for a document that is already open: ✓ hands back the PDF bytes
+  /// of these pages (Navigator result) instead of saving a new file.
+  final bool append;
 
   /// Overrides the remembered filter (pages from DocScanner are already enhanced).
   final ScanFilter? initialFilter;
@@ -68,7 +75,11 @@ class ScanReviewPage extends StatefulWidget {
 
 class _ScanReviewPageState extends State<ScanReviewPage> {
   final _pages = <ScanImage>[];
-  final _pageCtrl = PageController();
+  // the next page (or the Add Page slot) peeks in at the side, as in CamScanner
+  final _pageCtrl = PageController(viewportFraction: .9);
+  bool _atAddSlot = false;
+  bool _comparing = false;
+  final Map<ScanImage, _Cached> _originals = {};
   int _index = 0;
   late String _name = _defaultName();
   ScanFilter _defaultFilter = ScanFilter.magic;
@@ -112,6 +123,9 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
   @override
   void dispose() {
     _disposed = true;
+    for (final c in _originals.values) {
+      c.image.dispose();
+    }
     _exportTimer?.cancel();
     _pageCtrl.dispose();
     for (final c in _previews.values) {
@@ -755,8 +769,83 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
     if (ocr) {
       await nav.push(MaterialPageRoute(builder: (_) => OcrPage(path: r.path, name: r.name)));
     } else if (!share) {
-      await openPdfInViewer(nav.context, r.path, name: r.name);
+      await nav.push(MaterialPageRoute<void>(builder: (_) => DocumentPage(path: r.path, name: r.name)));
     }
+  }
+
+  /// ✓ — save straight away with the last used settings (CamScanner) and
+  /// open the document; the full options stay under ⋮ → Save options.
+  Future<void> _finish() async {
+    if (_pages.isEmpty) return;
+    if (widget.append) {
+      final bytes = await runWithProgress(context, 'Adding pages', _buildPdf);
+      if (bytes == null || !mounted) return;
+      _saved = true;
+      ScanService.deleteQuietly(_pages.map((p) => p.path));
+      Navigator.of(context).pop(bytes);
+      return;
+    }
+    await _savePdf();
+  }
+
+  /// Sign: save, then open the saved PDF ready for a signature.
+  Future<void> _sign() async {
+    await _savePrefs();
+    if (!mounted) return;
+    final bytes = await runWithProgress(context, 'Creating PDF', _buildPdf);
+    if (bytes == null || !mounted) return;
+    final r = await RecentStore.instance.addBytes(bytes, '${FileService.safeName(_name)}.pdf');
+    _saved = true;
+    ScanService.deleteQuietly(_pages.map((p) => p.path));
+    if (!mounted) return;
+    final nav = Navigator.of(context);
+    nav.pop();
+    await nav.push(MaterialPageRoute<void>(builder: (_) => DocumentPage(path: r.path, name: r.name)));
+  }
+
+  /// Extract Text of the page shown: it is made into a one-page PDF and the
+  /// text tool opens on it (recognition, languages, copy and share there).
+  Future<void> _extractText() async {
+    final s = _current;
+    if (s == null) return;
+    final bytes = await runWithProgress(context, 'Preparing page', (update) async {
+      final (jpeg, pw, ph) = await _pageForPdf(s.copy());
+      final one = await PdfDocument.createFromJpegData(jpeg, width: pw, height: ph, sourceName: 'page');
+      final out = await PdfDocument.createNew(sourceName: 'page.pdf');
+      try {
+        out.pages = [one.pages.first];
+        return await out.encodePdf();
+      } finally {
+        await out.dispose();
+        await one.dispose();
+      }
+    });
+    if (bytes == null || !mounted) return;
+    final dir = await getTemporaryDirectory();
+    final f = File(p.join(dir.path, 'scan_page_${DateTime.now().millisecondsSinceEpoch}.pdf'));
+    await f.writeAsBytes(bytes);
+    if (!mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => ExtractTextPage(path: f.path, name: '${FileService.safeName(_name)} · page ${_index + 1}.pdf')));
+  }
+
+  /// Compare: hold to see the page as photographed (no filter).
+  Future<void> _compare(bool on) async {
+    final s = _current;
+    if (s == null) return;
+    setState(() => _comparing = on);
+    if (!on || _originals[s]?.version == s.version) return;
+    try {
+      final img = await renderScanImage(s, filter: ScanFilter.original, adjust: false);
+      if (!mounted) {
+        img.dispose();
+        return;
+      }
+      setState(() {
+        _originals.remove(s)?.image.dispose();
+        _originals[s] = _Cached(s.version, ScanFilter.original, img);
+      });
+    } catch (_) {}
   }
 
   Future<void> _saveJpgs() async {
@@ -894,11 +983,29 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
 
   // ------------------------------------------------------------------ UI
 
+  /// Last slot of the pages: a dashed card to scan more.
+  Widget _addSlot(Color accent) => Padding(
+        padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
+        child: InkWell(
+          onTap: _addPages,
+          child: CustomPaint(
+            painter: _DashedBox(),
+            child: Center(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.add_a_photo_outlined, color: accent, size: 40),
+                const SizedBox(height: 10),
+                Text('Add Page', style: TextStyle(color: accent, fontSize: 17)),
+              ]),
+            ),
+          ),
+        ),
+      );
+
   Widget _tool(IconData icon, String label, VoidCallback onTap) => InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(10),
         child: SizedBox(
-          width: 62,
+          width: 70,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Column(
@@ -906,7 +1013,10 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
               children: [
                 Icon(icon, color: Colors.white),
                 const SizedBox(height: 3),
-                Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11), maxLines: 1),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11), maxLines: 1),
+                ),
               ],
             ),
           ),
@@ -943,21 +1053,39 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Flexible(child: Text(_name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 16))),
+                Flexible(
+                  child: Text(
+                    _name,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      decoration: TextDecoration.underline,
+                      decorationStyle: TextDecorationStyle.dashed,
+                      decorationColor: Colors.white54,
+                    ),
+                  ),
+                ),
                 const SizedBox(width: 6),
-                const Icon(Icons.edit, size: 16, color: Colors.white70),
+                const Icon(Icons.edit_outlined, size: 18, color: Colors.white70),
               ],
             ),
           ),
           actions: [
-            IconButton(tooltip: 'Reorder pages', icon: const Icon(Icons.view_list_outlined), onPressed: _reorder),
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: accent, foregroundColor: Colors.white),
-                onPressed: _pages.isEmpty ? null : _exportSheet,
-                child: const Text('Done'),
-              ),
+            TextButton(
+              onPressed: _addPages,
+              style: TextButton.styleFrom(foregroundColor: accent),
+              child: const Text('Add', style: TextStyle(fontSize: 17)),
+            ),
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert),
+              onSelected: (v) {
+                if (v == 'options') _exportSheet();
+                if (v == 'jpg') _saveJpgs();
+              },
+              itemBuilder: (_) => [
+                if (!widget.append) const PopupMenuItem(value: 'options', child: Text('Save options…')),
+                const PopupMenuItem(value: 'jpg', child: Text('Save as JPG')),
+              ],
             ),
           ],
         ),
@@ -966,25 +1094,39 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
             : Column(
                 children: [
                   Expanded(
-                    child: Stack(
+                    // the page settles in from the camera picture
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0, end: 1),
+                      duration: const Duration(milliseconds: 420),
+                      curve: Curves.easeOutCubic,
+                      builder: (_, t, child) => Opacity(
+                        opacity: (0.3 + .7 * t).clamp(0.0, 1.0),
+                        child: Transform.scale(scale: 1.14 - .14 * t, child: child),
+                      ),
+                      child: Stack(
                       children: [
                         PageView.builder(
                           controller: _pageCtrl,
                           physics: _adjusting != null ? const NeverScrollableScrollPhysics() : null,
-                          itemCount: _pages.length,
+                          itemCount: _pages.length + 1,
                           onPageChanged: (i) {
-                            setState(() => _index = i);
+                            setState(() {
+                              _atAddSlot = i >= _pages.length;
+                              _index = i.clamp(0, _pages.length - 1);
+                            });
                             _warm();
                           },
                           itemBuilder: (_, i) {
+                            if (i >= _pages.length) return _addSlot(accent);
                             final s = _pages[i];
                             final c0 = _previews[s];
                             if (c0 == null) _preview(s);
                             final adj = s == _adjusting ? _adjImg : null;
-                            final c = adj != null ? _Cached(s.version, s.filter, adj) : c0;
+                            final orig = _comparing && s == _current ? _originals[s] : null;
+                            final c = adj != null ? _Cached(s.version, s.filter, adj) : (orig ?? c0);
                             final stale = adj == null && c != null && (c.version != s.version || c.filter != s.filter);
                             return Padding(
-                              padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                              padding: const EdgeInsets.fromLTRB(8, 12, 8, 12),
                               child: Center(
                                 child: c == null
                                     ? const CircularProgressIndicator(color: accent)
@@ -1001,22 +1143,79 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
                                             ),
                                           ),
                                           if (stale) const CircularProgressIndicator(color: accent),
+                                          // delete this page
+                                          Positioned(
+                                            left: 8,
+                                            top: 8,
+                                            child: Material(
+                                              color: Colors.black.withValues(alpha: .45),
+                                              shape: const CircleBorder(),
+                                              child: InkWell(
+                                                customBorder: const CircleBorder(),
+                                                onTap: _delete,
+                                                child: const Padding(
+                                                  padding: EdgeInsets.all(6),
+                                                  child: Icon(Icons.delete_outline, color: Colors.white, size: 18),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
                                         ],
                                       ),
                               ),
                             );
                           },
                         ),
-                        Positioned(
-                          bottom: 8,
-                          left: 0,
-                          right: 0,
-                          child: Center(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(20)),
-                              child: Text('${_index + 1} / ${_pages.length}', style: const TextStyle(color: Colors.white)),
+                      ],
+                    ),
+                    ),
+                  ),
+                  // ◀ 1/2 ▶   and   Compare (hold)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+                    child: Row(
+                      children: [
+                        const Spacer(),
+                        Container(
+                          decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(8)),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(Icons.arrow_left, color: _index > 0 || _atAddSlot ? Colors.white : Colors.white24),
+                              onPressed: () => _pageCtrl.previousPage(
+                                  duration: const Duration(milliseconds: 250), curve: Curves.easeOut),
                             ),
+                            Text('${_index + 1}/${_pages.length}', style: const TextStyle(color: Colors.white)),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(Icons.arrow_right, color: _atAddSlot ? Colors.white24 : Colors.white),
+                              onPressed: () => _pageCtrl.nextPage(
+                                  duration: const Duration(milliseconds: 250), curve: Curves.easeOut),
+                            ),
+                          ]),
+                        ),
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: _atAddSlot
+                                ? const SizedBox.shrink()
+                                : GestureDetector(
+                                    onTapDown: (_) => _compare(true),
+                                    onTapUp: (_) => _compare(false),
+                                    onTapCancel: () => _compare(false),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                      decoration: BoxDecoration(
+                                        color: _comparing ? accent.withValues(alpha: .3) : panel,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                                        Icon(Icons.compare, color: Colors.white, size: 18),
+                                        SizedBox(width: 6),
+                                        Text('Compare', style: TextStyle(color: Colors.white)),
+                                      ]),
+                                    ),
+                                  ),
                           ),
                         ),
                       ],
@@ -1090,21 +1289,48 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
                   ),
                   Container(
                     color: bg,
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: SafeArea(
+                      top: false,
                       child: Row(
                         children: [
-                          _tool(Icons.add_a_photo_outlined, 'Add', _addPages),
-                          _tool(Icons.camera_alt_outlined, 'Retake', _retake),
-                          _tool(Icons.crop, 'Crop', _crop),
-                          _tool(Icons.rotate_left, 'Left', () => _rotate(-1)),
-                          _tool(Icons.rotate_right, 'Right', () => _rotate(1)),
-                          _tool(Icons.menu_book_outlined, 'Book', _splitBook),
-                          _tool(Icons.back_hand_outlined, 'Fingers', _removeFingers),
-                          _tool(Icons.waves, 'Curves', _dewarp),
-                          _tool(Icons.swap_vert, 'Reorder', _reorder),
-                          _tool(Icons.delete_outline, 'Delete', _delete),
+                          Expanded(
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                              child: Row(
+                                children: [
+                                  _tool(Icons.camera_alt_outlined, 'Retake', _retake),
+                                  _tool(Icons.rotate_left, 'Left', () => _rotate(-1)),
+                                  _tool(Icons.crop, 'Crop', _crop),
+                                  _tool(Icons.document_scanner_outlined, 'Extract Text', _extractText),
+                                  if (!widget.append) _tool(Icons.draw_outlined, 'Sign', _sign),
+                                  _tool(Icons.library_books_outlined, 'Manage Pages', _reorder),
+                                  _tool(Icons.rotate_right, 'Right', () => _rotate(1)),
+                                  _tool(Icons.menu_book_outlined, 'Book', _splitBook),
+                                  _tool(Icons.back_hand_outlined, 'Fingers', _removeFingers),
+                                  _tool(Icons.waves, 'Curves', _dewarp),
+                                  _tool(Icons.delete_outline, 'Delete', _delete),
+                                ],
+                              ),
+                            ),
+                          ),
+                          // ✓ — done: save and open the document
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(4, 6, 12, 6),
+                            child: Material(
+                              color: accent,
+                              borderRadius: BorderRadius.circular(8),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: _pages.isEmpty ? null : _finish,
+                                child: const SizedBox(
+                                  width: 56,
+                                  height: 40,
+                                  child: Icon(Icons.check, color: Colors.white, size: 28),
+                                ),
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -1134,4 +1360,30 @@ Uint8List _bookPageJob((Uint8List, int, int) a) {
 (int, Uint8List) _fingerJob((Uint8List, int, int) a) {
   final copy = Uint8List.fromList(a.$1);
   return (removeFingers(copy, a.$2, a.$3), copy);
+}
+
+class _DashedBox extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.white38
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    void dash(Offset a, Offset b) {
+      final len = (b - a).distance;
+      final dir = (b - a) / len;
+      for (var d = 0.0; d < len; d += 9) {
+        canvas.drawLine(a + dir * d, a + dir * (d + 5 < len ? d + 5 : len), paint);
+      }
+    }
+
+    final r = Offset.zero & size;
+    dash(r.topLeft, r.topRight);
+    dash(r.topRight, r.bottomRight);
+    dash(r.bottomRight, r.bottomLeft);
+    dash(r.bottomLeft, r.topLeft);
+  }
+
+  @override
+  bool shouldRepaint(_DashedBox old) => false;
 }
