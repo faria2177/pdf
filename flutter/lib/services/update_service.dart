@@ -115,6 +115,8 @@ class UpdateService {
     final prefs = await SharedPreferences.getInstance();
     autoCheck.value = prefs.getBool('update_auto') ?? true;
     _shownBuild = prefs.getInt('update_shown') ?? 0;
+    final at = prefs.getInt('update_shown_at');
+    if (at != null) _shownAt = DateTime.fromMillisecondsSinceEpoch(at);
     final t = prefs.getInt('update_last');
     if (t != null) lastCheck = DateTime.fromMillisecondsSinceEpoch(t);
     try {
@@ -172,27 +174,35 @@ class UpdateService {
     return available.value;
   }
 
-  /// Quiet check on app start (at most every 3 hours). Returns a release the
-  /// user hasn't been shown yet in the app.
+  /// Quiet check when the app opens or comes back (GitHub at most every
+  /// hour). Returns the newest release when it should be offered: not shown
+  /// yet, or shown more than a day ago and still not installed.
   Future<AppRelease?> startupCheck() async {
     if (!autoCheck.value) return null;
     final last = lastCheck;
-    if (last != null && DateTime.now().difference(last) < const Duration(hours: 3) && releases.isNotEmpty) {
-      return null;
+    final fresh = last != null && DateTime.now().difference(last) < const Duration(hours: 1) && releases.isNotEmpty;
+    if (!fresh) {
+      try {
+        await check();
+      } catch (_) {
+        // offline: fall back to what the last check found
+      }
     }
-    try {
-      final r = await check();
-      if (r == null || r.build <= _shownBuild) return null;
-      return r;
-    } catch (_) {
-      return null;
-    }
+    final r = available.value;
+    if (r == null || r.build <= currentBuild) return null;
+    final again = _shownAt == null || DateTime.now().difference(_shownAt!) > const Duration(hours: 24);
+    if (r.build <= _shownBuild && !again) return null;
+    return r;
   }
+
+  DateTime? _shownAt;
 
   Future<void> markShown(AppRelease r) async {
     _shownBuild = r.build;
+    _shownAt = DateTime.now();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('update_shown', r.build);
+    await prefs.setInt('update_shown_at', _shownAt!.millisecondsSinceEpoch);
   }
 
   /// Releases newer than the installed build (for "What's new"), newest first.

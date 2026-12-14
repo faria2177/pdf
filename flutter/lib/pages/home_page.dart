@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../ds/services/scan_effect_choice.dart';
+import '../services/app_lock.dart';
 import '../services/file_service.dart';
 import '../services/intent_service.dart';
 import '../services/recent_store.dart';
@@ -74,7 +75,7 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   /// Paths of Recent entries picked in multi-select mode.
   final Set<String> _selected = {};
   bool get _selecting => _selected.isNotEmpty;
@@ -278,6 +279,7 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     RecentStore.instance.addListener(_changed);
     FolderLock.instance.addListener(_lockChanged);
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final pending = IntentService.instance.takePending();
       if (pending != null && mounted) openPdfInViewer(context, pending);
@@ -308,11 +310,37 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  /// New version on GitHub: shown once per version when the app opens.
+  /// Back from the background: look for a new version again (the app often
+  /// stays open for days, so "on start" alone was not enough).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkUpdate();
+  }
+
+  bool _updateBusy = false;
+
+  /// New version on GitHub: offered when the app opens or comes back, again
+  /// a day later if it is still not installed.
   Future<void> _checkUpdate() async {
-    await UpdateService.instance.askNotificationPermission();
-    final r = await UpdateService.instance.startupCheck();
-    if (r != null && mounted && ModalRoute.of(context)?.isCurrent == true) await showUpdateSheet(context, r);
+    if (_updateBusy) return;
+    _updateBusy = true;
+    try {
+      await UpdateService.instance.askNotificationPermission();
+      final r = await UpdateService.instance.startupCheck();
+      if (r == null) return;
+      // Wait until the box can really be seen: not under the app lock, not
+      // behind another page (a PDF opened from another app, a tool...).
+      for (var i = 0; i < 400; i++) {
+        if (!mounted) return;
+        final free = ModalRoute.of(context)?.isCurrent == true && !AppLock.instance.locked;
+        if (free) break;
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+      }
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true || AppLock.instance.locked) return;
+      await showUpdateSheet(context, r);
+    } finally {
+      _updateBusy = false;
+    }
   }
 
   Future<void> _openUpdate() async {
@@ -330,6 +358,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     RecentStore.instance.removeListener(_changed);
     FolderLock.instance.removeListener(_lockChanged);
     IntentService.instance.shortcut.removeListener(_shortcut);
