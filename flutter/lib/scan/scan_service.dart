@@ -65,6 +65,7 @@ class ScanService {
     required int sides,
     String? side,
   }) async {
+    List<String>? sources;
     final paths = await Navigator.of(context).push<List<String>>(
       MaterialPageRoute(
         builder: (_) => CameraScreen(
@@ -72,10 +73,12 @@ class ScanService {
           cardTemplate: template,
           side: side ?? template.sideName(0),
           cardCaptureLimit: sides,
+          // the whole photos too: Crop opens them, not the cut-out card
+          onOutputSourcePaths: (s) => sources = s,
         ),
       ),
     );
-    return _keep(paths);
+    return _keep(paths, sources);
   }
 
   /// Kept for callers that add or retake pages: opens the scanner and returns at

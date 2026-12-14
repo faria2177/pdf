@@ -131,13 +131,13 @@ class _IdCardPageState extends State<IdCardPage> {
     setState(() {
       if (front) {
         if (_front != null) ScanService.deleteQuietly([_front!.path]);
-        _front = ScanImage(shots[0], filter: _filter, turns: turns[0]);
+        _front = ScanImage(shots[0], filter: _filter, turns: turns[0])..source = ScanService.sourceOf(shots[0]);
         if (both && shots.length > 1) {
-          _back = ScanImage(shots[1], filter: _filter, turns: turns[1]);
+          _back = ScanImage(shots[1], filter: _filter, turns: turns[1])..source = ScanService.sourceOf(shots[1]);
         }
       } else {
         if (_back != null) ScanService.deleteQuietly([_back!.path]);
-        _back = ScanImage(shots[0], filter: _filter, turns: turns[0]);
+        _back = ScanImage(shots[0], filter: _filter, turns: turns[0])..source = ScanService.sourceOf(shots[0]);
       }
     });
     _refresh();
