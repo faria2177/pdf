@@ -781,6 +781,12 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
 
   Future<void> _exportSheet() async {
     var ocr = false;
+    final compact = ButtonStyle(
+      padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 10)),
+      minimumSize: const WidgetStatePropertyAll(Size(0, 52)),
+      iconSize: const WidgetStatePropertyAll(20),
+    );
+    Widget oneLine(String t) => FittedBox(fit: BoxFit.scaleDown, child: Text(t, maxLines: 1, softWrap: false));
     final nameCtrl = TextEditingController(text: _name);
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -831,30 +837,37 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
                   onChanged: (v) => setSheet(() => ocr = v),
                 ),
                 const SizedBox(height: 8),
+                // One line each, whatever the font size: the labels shrink to
+                // fit instead of breaking ("Shar / e").
                 Row(
                   children: [
                     Expanded(
+                      flex: 3,
                       child: OutlinedButton.icon(
+                        style: compact,
                         onPressed: () => Navigator.pop(sheet, 'jpg'),
-                        icon: const Icon(Icons.image_outlined),
-                        label: const Text('JPG'),
+                        icon: const Icon(Icons.image_outlined, size: 20),
+                        label: oneLine('JPG'),
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
+                      flex: 3,
                       child: OutlinedButton.icon(
+                        style: compact,
                         onPressed: () => Navigator.pop(sheet, 'share'),
-                        icon: const Icon(Icons.share),
-                        label: const Text('Share'),
+                        icon: const Icon(Icons.share, size: 20),
+                        label: oneLine('Share'),
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      flex: 2,
+                      flex: 4,
                       child: FilledButton.icon(
+                        style: compact,
                         onPressed: () => Navigator.pop(sheet, 'pdf'),
-                        icon: const Icon(Icons.picture_as_pdf),
-                        label: const Text('Save PDF'),
+                        icon: const Icon(Icons.picture_as_pdf, size: 20),
+                        label: oneLine('Save PDF'),
                       ),
                     ),
                   ],
