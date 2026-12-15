@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -26,6 +27,50 @@ class _CompressPageState extends State<CompressPage> {
   late final int _origSize = File(widget.path).lengthSync();
   CompressResult? _result;
 
+  /// Every level is tried in the background as soon as the page opens, so
+  /// each choice shows the size it will really give; Compress then just
+  /// uses the result.
+  final Map<CompressLevel, CompressResult> _tried = {};
+  final Set<CompressLevel> _failed = {};
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  Future<void> _measure() async {
+    for (final l in [CompressLevel.recommended, CompressLevel.light, CompressLevel.strong]) {
+      if (_disposed) return;
+      if (_tried.containsKey(l)) continue;
+      try {
+        final r = await PdfBoxService.compress(input: widget.path, level: l, password: knownPassword(widget.path));
+        if (_disposed) return;
+        setState(() => _tried[l] = r);
+      } catch (_) {
+        if (!_disposed) setState(() => _failed.add(l));
+      }
+    }
+  }
+
+  Widget _estimate(CompressLevel l) {
+    final c = Theme.of(context).colorScheme;
+    final r = _tried[l];
+    if (r == null) {
+      if (_failed.contains(l)) return const SizedBox.shrink();
+      return const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2));
+    }
+    final size = r.bytes.length;
+    final smaller = size < _origSize;
+    final pct = ((1 - size / _origSize) * 100).round();
+    return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.end, children: [
+      Text(smaller ? formatBytes(size) : formatBytes(_origSize),
+          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15, color: smaller ? c.primary : c.onSurfaceVariant)),
+      Text(smaller ? '−$pct%' : 'no change', style: TextStyle(fontSize: 12, color: c.onSurfaceVariant)),
+    ]);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -39,6 +84,7 @@ class _CompressPageState extends State<CompressPage> {
       _pages = doc.pages.length;
       await doc.dispose();
       if (mounted) setState(() => _ready = true);
+      unawaited(_measure());
     } catch (e) {
       if (!mounted) return;
       toast(context, "Couldn't open: $e");
@@ -47,12 +93,22 @@ class _CompressPageState extends State<CompressPage> {
   }
 
   Future<void> _run() async {
+    final ready = _tried[_level];
+    if (ready != null) {
+      setState(() => _result = ready);
+      return;
+    }
     final r = await withProgress(
       context,
       'Compressing images…',
       () => PdfBoxService.compress(input: widget.path, level: _level, password: knownPassword(widget.path)),
     );
-    if (r != null && mounted) setState(() => _result = r);
+    if (r != null && mounted) {
+      setState(() {
+        _tried[_level] = r;
+        _result = r;
+      });
+    }
   }
 
   @override
@@ -81,6 +137,7 @@ class _CompressPageState extends State<CompressPage> {
                       }),
                       title: Text(l.label),
                       subtitle: Text('${l.description} · images up to ${l.maxSide}px, JPEG ${(l.quality * 100).round()}%'),
+                      secondary: _estimate(l),
                     ),
                   ),
                 const SizedBox(height: 8),

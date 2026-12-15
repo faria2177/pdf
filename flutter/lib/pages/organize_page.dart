@@ -10,6 +10,7 @@ import '../services/pdf_open.dart';
 import '../services/recent_store.dart';
 import '../utils/image_tools.dart';
 import '../widgets/dialogs.dart';
+import '../widgets/result_actions.dart' show formatBytes;
 import 'home_page.dart';
 
 /// One loaded source (a PDF file, an image turned into a 1-page PDF, or a blank page).
@@ -343,6 +344,12 @@ class _OrganizePageState extends State<OrganizePage> {
   }
 
   String get _outName {
+    if (widget.sources.length > 1) {
+      // several files: a name that says what it is and when, not "Combined"
+      final t = DateTime.now();
+      String two(int v) => v.toString().padLeft(2, '0');
+      return 'Merged ${two(t.day)}-${two(t.month)}-${t.year} ${two(t.hour)}.${two(t.minute)}.pdf';
+    }
     final base = FileService.withoutExtension(widget.outputName);
     return widget.sources.length == 1 && widget.sources.first.isPdf ? '${base}_edited.pdf' : '$base.pdf';
   }
@@ -354,11 +361,33 @@ class _OrganizePageState extends State<OrganizePage> {
     if (!mounted) return;
     switch (how) {
       case 'save':
-        final ok = await FileService.saveAs(bytes, _outName);
-        if (ok) {
-          _savedSinceEdit = true;
-          if (mounted) toast(context, 'Saved $_outName');
-        }
+        // Already stored in the app's Files list above (addBytes); say so
+        // clearly and offer to open it.
+        _savedSinceEdit = true;
+        if (!mounted) return;
+        final open = await showModalBottomSheet<bool>(
+          context: context,
+          showDragHandle: true,
+          builder: (sheet) => SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const Icon(Icons.check_circle, color: Colors.green, size: 44),
+                const SizedBox(height: 8),
+                const Text('Saved to Files', textAlign: TextAlign.center, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Text('${recent.name} · ${formatBytes(bytes.length)}', textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                Row(children: [
+                  Expanded(child: OutlinedButton(onPressed: () => Navigator.pop(sheet, false), child: const Text('Done'))),
+                  const SizedBox(width: 10),
+                  Expanded(child: FilledButton(onPressed: () => Navigator.pop(sheet, true), child: const Text('Open'))),
+                ]),
+              ]),
+            ),
+          ),
+        );
+        if (open == true && mounted) await openPdfInViewer(context, recent.path, name: recent.name);
       case 'share':
         await FileService.shareBytes([(bytes, _outName)]);
       case 'open':
