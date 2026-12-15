@@ -48,6 +48,13 @@ class ViewerPage extends StatefulWidget {
 
 class _ViewerPageState extends State<ViewerPage> {
   final _controller = PdfViewerController();
+  ScaffoldMessengerState? _messenger;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _messenger = ScaffoldMessenger.maybeOf(context);
+  }
   final _searchController = TextEditingController();
   final _searchFocus = FocusNode();
 
@@ -66,6 +73,8 @@ class _ViewerPageState extends State<ViewerPage> {
 
   @override
   void dispose() {
+    // "Continued from page …" must not stay on screen after the viewer is gone
+    _messenger?.hideCurrentSnackBar();
     if (_document != null) ReadingPosition.set(widget.path, _page);
     _searcher?.removeListener(_update);
     _searcher?.dispose();
@@ -569,7 +578,13 @@ class _ViewerPageState extends State<ViewerPage> {
                   content: Text('Continued from page $start'),
                   action: SnackBarAction(
                     label: 'Go to start',
-                    onPressed: () => _controller.goToPage(pageNumber: 1, anchor: PdfPageAnchor.top),
+                    // the snackbar can outlive this page (it belongs to the
+                    // whole app): only act while the viewer is still here
+                    onPressed: () {
+                      if (mounted && _controller.isReady) {
+                        _controller.goToPage(pageNumber: 1, anchor: PdfPageAnchor.top);
+                      }
+                    },
                   ),
                 ));
               }
