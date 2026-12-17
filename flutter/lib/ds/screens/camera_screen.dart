@@ -24,6 +24,7 @@ import 'manual_camera_screen.dart';
 import 'id_card_templates.dart';
 import 'scan_more_settings_screen.dart';
 import 'scan_reveal_overlay.dart';
+import 'id_card_scan_animation.dart';
 
 /// Live native document contour tracking with manual shutter capture.
 /// Kept behind this screen so callers always receive the same list of paths.
@@ -923,8 +924,11 @@ class _CameraScreenState extends State<CameraScreen> {
               ),
             )
           else if (_processingGallery)
-            // No text: a card (or page) outline with a laser sweeping over it.
-            Positioned.fill(child: _ScanningOverlay(card: widget.cardMode)),
+            // ID card: flipping card animation. Documents keep the laser.
+            Positioned.fill(
+                child: widget.cardMode
+                    ? const IdCardScanAnimation()
+                    : const _ScanningOverlay(card: false)),
         ]),
       );
 
