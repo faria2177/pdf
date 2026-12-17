@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -1071,10 +1070,37 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
             ),
           ),
           actions: [
-            TextButton(
-              onPressed: _addPages,
-              style: TextButton.styleFrom(foregroundColor: accent),
-              child: const Text('Add', style: TextStyle(fontSize: 17)),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+              child: Material(
+                color: accent.withValues(alpha: 0.16),
+                shape: StadiumBorder(
+                  side: BorderSide(color: accent.withValues(alpha: 0.55)),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: _addPages,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.add_rounded, color: accent, size: 20),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Add',
+                          style: TextStyle(
+                            color: accent,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
             PopupMenuButton<String>(
               icon: const Icon(Icons.more_vert),
