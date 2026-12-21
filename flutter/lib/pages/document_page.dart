@@ -17,8 +17,10 @@ import '../services/pdf_open.dart';
 import '../services/recent_store.dart';
 import '../widgets/dialogs.dart';
 import '../widgets/organize_dialogs.dart';
+import '../widgets/share_sheet.dart';
 import '../widgets/share_small.dart';
 import 'compress_page.dart';
+import 'doc_share_sheet.dart';
 import 'organize_page.dart';
 import 'protect_page.dart';
 import 'split_page.dart';
@@ -197,6 +199,29 @@ class _DocumentPageState extends State<DocumentPage> {
     final base = FileService.withoutExtension(_name);
     final r = await RecentStore.instance.addBytes(bytes, '${base}_pages ${pages.map((i) => i + 1).join(',')}.pdf');
     if (mounted) toast(context, 'Saved ${r.name} to Recent');
+  }
+
+  /// Share: the whole-document sheet (apps row + "More Sharing Options"
+  /// with PDF / Word / Images / Long Image, and Compress on some rows).
+  Future<void> _share() async {
+    final id = await showDocumentShareSheet(context, FileService.withoutExtension(_name));
+    if (id == null || !mounted) return;
+    switch (id) {
+      case 'apps':
+        final shown = await ShareSheet.show([_path], 'application/pdf');
+        if (!shown) await FileService.shareFiles([(_path, _name)]);
+      case 'more':
+      case 'pdf':
+        await FileService.shareFiles([(_path, _name)]);
+      case 'word':
+        await _push(PdfToWordPage(path: _path, name: _name));
+      case 'images':
+        await _push(PdfToImagesPage(path: _path, name: _name));
+      case 'long':
+        await _push(ExportPage(path: _path, name: _name, kind: ExportKind.longImage));
+      case 'compress':
+        await _push(CompressPage(path: _path, name: _name));
+    }
   }
 
   /// Scan more pages (camera or gallery) and add them at the end.
@@ -721,7 +746,7 @@ class _DocumentPageState extends State<DocumentPage> {
   Widget _actions() => _bar([
         (Icons.add_a_photo_outlined, 'Add', _addPages),
         (Icons.edit_document, 'Edit', () => _push(PdfEditorPage(path: _path, name: _name))),
-        (Icons.share_outlined, 'Share', () => FileService.shareFiles([(_path, _name)])),
+        (Icons.share_outlined, 'Share', _share),
         (Icons.description_outlined, 'To Word', () => _push(PdfToWordPage(path: _path, name: _name))),
         (Icons.draw_outlined, 'Sign', () => _push(PdfEditorPage(path: _path, name: _name, mode: EditorMode.sign))),
         (Icons.more_vert, 'More', _more),
