@@ -166,13 +166,32 @@ class _CropPageState extends State<CropPage> {
 
   // ------------------------------------------------------------ tools
 
-  void _rotate() {
-    setState(() {
-      _turns = (_turns + 1) % 4;
-      _q = rotateQuad(_q, cw: true);
-      if (_auto != null) _auto = rotateQuad(_auto!, cw: true);
-    });
-    _load();
+  bool _rotating = false;
+
+  /// Turns the picture and the outline together. The shown image is turned
+  /// itself (no new decode), so the corners never sit on a half-turned photo
+  /// and quick double taps can't race each other.
+  Future<void> _rotate() async {
+    final img = _img;
+    if (img == null || _rotating) return;
+    _rotating = true;
+    try {
+      final t = await transformImage(img, 1, const Rect.fromLTWH(0, 0, 1, 1));
+      if (!mounted) {
+        t.dispose();
+        return;
+      }
+      setState(() {
+        _turns = (_turns + 1) % 4;
+        _q = rotateQuad(_q, cw: true);
+        if (_auto != null) _auto = rotateQuad(_auto!, cw: true);
+        _img = t;
+      });
+      // the old picture may still be painted this frame
+      WidgetsBinding.instance.addPostFrameCallback((_) => img.dispose());
+    } finally {
+      _rotating = false;
+    }
   }
 
   void _aspect(double? ratio) {

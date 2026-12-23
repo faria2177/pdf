@@ -135,9 +135,14 @@ List<double>? homography(List<Offset> from, List<Offset> to) {
 /// Straightens the four-corner [quad] (0..1 of [img]) into a rectangle whose
 /// size follows the quad's own side lengths.
 /// The quad after one more quarter turn clockwise (cw) or counter-clockwise.
-List<Offset> rotateQuad(List<Offset> q, {required bool cw}) => [
-      for (final p in q) cw ? Offset(1 - p.dy, p.dx) : Offset(p.dy, 1 - p.dx),
-    ];
+/// The corners stay in the order TL, TR, BR, BL of the *turned* picture:
+/// every point moves with the picture, so the old BL becomes the new TL
+/// (clockwise), and so on. Keeping the old order made a 90° / 270° turn
+/// straighten the page back to where it was, so Rotate did nothing.
+List<Offset> rotateQuad(List<Offset> q, {required bool cw}) {
+  final r = [for (final p in q) cw ? Offset(1 - p.dy, p.dx) : Offset(p.dy, 1 - p.dx)];
+  return cw ? [r[3], r[0], r[1], r[2]] : [r[1], r[2], r[3], r[0]];
+}
 
 /// Real width ÷ height of the flat page whose corners (pixels, TL TR BR BL)
 /// are [p] in a photo of [iw]×[ih]: Zhang & He, "Whiteboard scanning and
