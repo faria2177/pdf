@@ -38,6 +38,22 @@ void main() {
     expect(rotateQuad(rotateQuad(start, cw: true), cw: false)[2], start[2]);
   });
 
+  test('rotating a quad keeps the corners in TL, TR, BR, BL order', () {
+    bool upright(List<Offset> q) =>
+        q[0].dx < q[1].dx && q[3].dx < q[2].dx && q[0].dy < q[3].dy && q[1].dy < q[2].dy;
+    for (final cw in [true, false]) {
+      var q = const [Offset(.1, .2), Offset(.8, .15), Offset(.85, .7), Offset(.12, .75)];
+      for (var i = 0; i < 4; i++) {
+        q = rotateQuad(q, cw: cw);
+        expect(upright(q), isTrue, reason: 'turn ${i + 1} (cw: $cw)');
+      }
+    }
+    // one clockwise turn: the old bottom-left corner is now top-left
+    final q = rotateQuad(const [Offset(0, 0), Offset(1, 0), Offset(1, .5), Offset(0, .5)], cw: true);
+    expect((q[0] - const Offset(.5, 0)).distance, lessThan(1e-9));
+    expect((q[2] - const Offset(1, 1)).distance, lessThan(1e-9));
+  });
+
   group('straightened page proportions', () {
     // A flat page photographed by a pinhole camera (focal 0.75 × long side,
     // centre in the middle), tilted [tilt] degrees about its horizontal axis.
