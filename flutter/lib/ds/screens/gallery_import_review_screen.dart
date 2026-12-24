@@ -118,7 +118,7 @@ Future<GalleryImportResult> processGalleryImport({
 class GalleryImportReviewScreen extends StatefulWidget {
   const GalleryImportReviewScreen({super.key, required this.imagePaths,
       this.initialAutoCrop = true,
-      this.initialFilter = ScanFilter.enhance,
+      this.initialFilter = ScanFilter.auto,
       this.preferIdCardBounds = false});
 
   final List<String> imagePaths;
@@ -137,7 +137,7 @@ class _GalleryImportReviewScreenState extends State<GalleryImportReviewScreen> {
   bool _autoCrop = true;
   bool _busy = false;
   String _progress = '';
-  ScanFilter _filter = ScanFilter.enhance;
+  ScanFilter _filter = ScanFilter.auto;
 
   @override
   void initState() {
@@ -148,7 +148,7 @@ class _GalleryImportReviewScreenState extends State<GalleryImportReviewScreen> {
     // Always choose a visible option rather than passing an unknown value to
     // DropdownButton (which asserts when its value has no matching item).
     _filter = _choices.contains(widget.initialFilter)
-        ? widget.initialFilter : ScanFilter.enhance;
+        ? widget.initialFilter : ScanFilter.auto;
   }
 
   List<int> get _orderedSelection => [
@@ -157,6 +157,7 @@ class _GalleryImportReviewScreenState extends State<GalleryImportReviewScreen> {
   ];
 
   static const _choices = <ScanFilter>[
+    ScanFilter.auto,
     ScanFilter.enhance,
     ScanFilter.original,
     ScanFilter.magicColor,
