@@ -230,7 +230,7 @@ class _DocumentPageState extends State<DocumentPage> {
   Future<void> _addPages() async {
     final shots = await ScanService.scanDocuments(context);
     if (shots.isEmpty || !mounted) return;
-    final chosen = ScanEffectChoice.take() ?? ScanFilter.enhance;
+    final chosen = ScanEffectChoice.take() ?? ScanFilter.auto;
     final bytes = await Navigator.of(context).push<Uint8List>(MaterialPageRoute(
       builder: (_) => ScanReviewPage(images: shots, initialFilter: chosen, append: true),
     ));

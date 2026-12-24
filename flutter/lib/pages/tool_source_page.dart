@@ -100,7 +100,7 @@ class _ToolSourcePageState extends State<ToolSourcePage> {
   Future<void> _scan() async {
     final images = await ScanService.scanDocuments(context);
     if (images.isEmpty || !mounted) return;
-    final filter = ScanEffectChoice.take() ?? ScanFilter.enhance;
+    final filter = ScanEffectChoice.take() ?? ScanFilter.auto;
     final pdf = await _toPdf(images, _stampName('Scan'), filter);
     if (pdf != null) await _go([pdf]);
   }

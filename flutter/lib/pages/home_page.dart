@@ -404,7 +404,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final images = await ScanService.scanDocuments(context);
     if (images.isEmpty || !mounted) return;
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => ScanReviewPage(images: images, initialFilter: ScanEffectChoice.take() ?? ScanFilter.enhance),
+      builder: (_) => ScanReviewPage(images: images, initialFilter: ScanEffectChoice.take() ?? ScanFilter.auto),
     ));
   }
 
