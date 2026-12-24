@@ -12,7 +12,7 @@ import 'image_filters.dart';
 /// One scanned page and the edits applied to it (non-destructive).
 class ScanImage {
   ScanImage(this.path,
-      {this.turns = 0, this.crop = const Rect.fromLTWH(0, 0, 1, 1), this.quad, this.filter = ScanFilter.magic});
+      {this.turns = 0, this.crop = const Rect.fromLTWH(0, 0, 1, 1), this.quad, this.filter = ScanFilter.auto});
 
   String path; // original JPEG from the scanner
   int turns; // quarter turns clockwise

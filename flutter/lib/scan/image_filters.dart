@@ -4,6 +4,7 @@ import 'dart:typed_data';
 /// Document-scan filters, CamScanner style. All run on raw RGBA in an isolate.
 enum ScanFilter {
   original('Original'),
+  auto('Auto'),
   magic('Magic Color'),
   enhance('Auto Enhance'),
   noShadow('No Shadow'),
@@ -318,6 +319,134 @@ void _removeColourCast(Uint8List p, int w, int h) {
   }
 }
 
+/// Evens out only the strong lighting gradient (one side of the page darker,
+/// a phone's shadow), the way CamScanner's Auto does, but leaves the paper's
+/// own tone, creases and printed watermarks. Paper level per ~6 px block =
+/// the brightest grey-ish pixel; blocks inside a coloured area (a card's
+/// green background, a title band) have no paper and keep gain 1.
+void _softShade(Uint8List p, int w, int h, {double strength = .85}) {
+  final f = math.max(1, math.max(w, h) ~/ 480);
+  final gw = (w + f - 1) ~/ f, gh = (h + f - 1) ~/ f;
+  final grid = Uint8List(gw * gh); // 0 = no paper seen
+  for (var y = 0; y < h; y++) {
+    final row = (y ~/ f) * gw;
+    for (var x = 0; x < w; x++) {
+      final o = (y * w + x) * 4;
+      final r = p[o], g = p[o + 1], b = p[o + 2];
+      if (math.max(r, math.max(g, b)) - math.min(r, math.min(g, b)) > 40) continue;
+      final l = (r * 77 + g * 150 + b * 29) >> 8;
+      final gi = row + x ~/ f;
+      if (l > grid[gi]) grid[gi] = l;
+    }
+  }
+  // fill gaps (text-only blocks) from the neighbourhood
+  final rd = math.max(2, gw ~/ 100);
+  var bg = _maxFilter(grid, gw, gh, rd);
+  final known = <int>[for (final v in bg) if (v > 0) v]..sort();
+  if (known.length < gw * gh * 0.2) return; // hardly any paper: leave it
+  final ref = known[(known.length * .7).floor()];
+  for (var i = 0; i < bg.length; i++) {
+    if (bg[i] == 0) bg[i] = ref;
+  }
+  final br = math.max(2, gw ~/ 14);
+  bg = _box(_box(bg, gw, gh, br), gw, gh, br);
+  final gain = Float32List(gw * gh);
+  for (var i = 0; i < gain.length; i++) {
+    gain[i] = math.pow((ref / math.max(1, bg[i])).clamp(1.0, 1.8), strength).toDouble();
+  }
+  for (var y = 0; y < h; y++) {
+    final fy = ((y + .5) / f - .5).clamp(0.0, gh - 1.0);
+    final y0 = fy.floor(), y1 = math.min(gh - 1, y0 + 1);
+    final ty = fy - y0;
+    for (var x = 0; x < w; x++) {
+      final fx = ((x + .5) / f - .5).clamp(0.0, gw - 1.0);
+      final x0 = fx.floor(), x1 = math.min(gw - 1, x0 + 1);
+      final tx = fx - x0;
+      final top = gain[y0 * gw + x0] * (1 - tx) + gain[y0 * gw + x1] * tx;
+      final bot = gain[y1 * gw + x0] * (1 - tx) + gain[y1 * gw + x1] * tx;
+      final k = top * (1 - ty) + bot * ty;
+      if (k <= 1.002) continue;
+      final o = (y * w + x) * 4;
+      p[o] = _clamp(p[o] * k);
+      p[o + 1] = _clamp(p[o + 1] * k);
+      p[o + 2] = _clamp(p[o + 2] * k);
+    }
+  }
+}
+
+/// Separable maximum filter (radius [r], edges clamped).
+Uint8List _maxFilter(Uint8List src, int w, int h, int r) {
+  final tmp = Uint8List(w * h);
+  final out = Uint8List(w * h);
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      var m = 0;
+      for (var k = math.max(0, x - r); k <= math.min(w - 1, x + r); k++) {
+        final v = src[y * w + k];
+        if (v > m) m = v;
+      }
+      tmp[y * w + x] = m;
+    }
+  }
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      var m = 0;
+      for (var k = math.max(0, y - r); k <= math.min(h - 1, y + r); k++) {
+        final v = tmp[k * w + x];
+        if (v > m) m = v;
+      }
+      out[y * w + x] = m;
+    }
+  }
+  return out;
+}
+
+/// CamScanner's "Auto" look: levels only. Black = the darkest 1 % (text goes
+/// deep black), white = each colour channel's paper level (its 60th
+/// percentile) with a little headroom, so the paper stays a natural off-white
+/// instead of pure 255, and the faint watermark, creases and the paper's own
+/// tint survive. About a third of the pixels end up white, as in CamScanner;
+/// Auto Enhance / Magic Color bleach about 80 %.
+void _autoLevels(Uint8List p, int w, int h) {
+  final n = w * h;
+  final step = math.max(1, n ~/ 150000);
+  final hist = List.generate(3, (_) => List<int>.filled(256, 0));
+  final lumHist = List<int>.filled(256, 0);
+  var count = 0;
+  for (var i = 0; i < n; i += step) {
+    final o = i * 4;
+    hist[0][p[o]]++;
+    hist[1][p[o + 1]]++;
+    hist[2][p[o + 2]]++;
+    lumHist[(p[o] * 77 + p[o + 1] * 150 + p[o + 2] * 29) >> 8]++;
+    count++;
+  }
+  int at(List<int> hs, double q) {
+    var acc = 0;
+    for (var v = 0; v < 256; v++) {
+      acc += hs[v];
+      if (acc >= count * q) return v;
+    }
+    return 255;
+  }
+
+  final black = math.min(at(lumHist, .01), 50);
+  final luts = <Uint8List>[];
+  for (var c = 0; c < 3; c++) {
+    final white = (math.max(at(hist[c], .6), black + 60) * 1.015).round();
+    final lut = Uint8List(256);
+    for (var v = 0; v < 256; v++) {
+      lut[v] = _clamp((v - black) * 255 / math.max(1, white - black));
+    }
+    luts.add(lut);
+  }
+  for (var i = 0; i < p.length; i += 4) {
+    p[i] = luts[0][p[i]];
+    p[i + 1] = luts[1][p[i + 1]];
+    p[i + 2] = luts[2][p[i + 2]];
+  }
+}
+
 /// Entry point for `compute`: (rgba, width, height, filter index). Returns a new buffer.
 Uint8List applyScanFilter((Uint8List, int, int, int) args) {
   final (src, w, h, fi) = args;
@@ -326,6 +455,12 @@ Uint8List applyScanFilter((Uint8List, int, int, int) args) {
   switch (filter) {
     case ScanFilter.original:
       break;
+    case ScanFilter.auto:
+      // CamScanner's Auto: only a strong lighting gradient is evened out, then
+      // plain levels. Natural off-white paper, deep black text, nothing
+      // bleached (tuned against a CamScanner scan of the same photos).
+      _softShade(p, w, h);
+      _autoLevels(p, w, h);
     case ScanFilter.enhance:
       // CamScanner-style: neutral, evenly lit white paper; colours natural.
       _whiteBalance(p, w, h);

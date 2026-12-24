@@ -39,7 +39,7 @@ enum PaperSize {
 
 enum ScanQuality {
   small('Small', 'Email & WhatsApp', 1600, 70, 150),
-  balanced('Balanced', 'Recommended', 2200, 82, 200),
+  balanced('Balanced', 'Recommended', 3000, 72, 260),
   high('High', 'Print & archive', 3200, 92, 300);
 
   const ScanQuality(this.label, this.hint, this.maxSide, this.jpeg, this.dpi);
@@ -82,7 +82,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
   final Map<ScanImage, _Cached> _originals = {};
   int _index = 0;
   late String _name = _defaultName();
-  ScanFilter _defaultFilter = ScanFilter.magic;
+  ScanFilter _defaultFilter = ScanFilter.auto;
 
   final _previews = <ScanImage, _Cached>{};
   final _thumbs = <ScanImage, Map<ScanFilter, _Cached>>{};
@@ -109,8 +109,8 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
   Future<void> _init() async {
     final prefs = await SharedPreferences.getInstance();
     _defaultFilter = ScanFilter.values.firstWhere(
-      (f) => f.name == prefs.getString('scan_filter'),
-      orElse: () => ScanFilter.magic,
+      (f) => f.name == prefs.getString('scan_filter_v2'),
+      orElse: () => ScanFilter.auto,
     );
     if (widget.initialFilter != null) _defaultFilter = widget.initialFilter!;
     _paper = PaperSize.values.firstWhere((p) => p.name == prefs.getString('scan_paper'), orElse: () => PaperSize.a4);
@@ -227,7 +227,7 @@ class _ScanReviewPageState extends State<ScanReviewPage> {
     }
     setState(() {});
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('scan_filter', f.name);
+    await prefs.setString('scan_filter_v2', f.name);
     _defaultFilter = f;
     if (all && mounted) toast(context, '${f.label} applied to all ${_pages.length} pages');
   }
