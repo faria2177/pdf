@@ -144,6 +144,30 @@ void main() {
     });
   }
 
+  test('Auto (CamScanner look): paper stays off-white, text black, a dark side is lifted', () {
+    const w = 160, h = 200;
+    final src = shadowedPage(w, h);
+    final out = applyScanFilter((src, w, h, ScanFilter.auto.index));
+    int lum(Uint8List b, int x, int y) {
+      final i = (y * w + x) * 4;
+      return (b[i] * 77 + b[i + 1] * 150 + b[i + 2] * 29) >> 8;
+    }
+
+    // paper in the light: bright but not bleached to pure white
+    expect(lum(out, 20, 9), inInclusiveRange(238, 254));
+    // text in the light: deep black
+    expect(lum(out, 80, 6), lessThan(70));
+    // the shadowed corner is lifted well above where it started
+    expect(lum(out, w - 8, h - 9), greaterThan(lum(src, w - 8, h - 9) + 40));
+    expect(lum(out, w - 8, h - 9), greaterThan(170));
+    // far less than the ~80 % pure white of Auto Enhance / Magic Color
+    var white = 0;
+    for (var i = 0; i < out.length; i += 4) {
+      if (out[i] >= 253 && out[i + 1] >= 253 && out[i + 2] >= 253) white++;
+    }
+    expect(white / (w * h), lessThan(0.6));
+  });
+
   test('adjust at 50/50/50 changes nothing; more contrast/brightness move the right way', () {
     const w = 40, h = 40;
     final p = Uint8List(w * h * 4);
