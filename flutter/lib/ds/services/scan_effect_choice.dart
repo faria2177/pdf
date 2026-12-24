@@ -25,7 +25,8 @@ class ScanEffectChoice {
   /// only the camera pipeline has (those are still applied there).
   static app.ScanFilter? reviewable(ds.ScanFilter f) => switch (f) {
         ds.ScanFilter.original => app.ScanFilter.original,
-        ds.ScanFilter.auto || ds.ScanFilter.enhance => app.ScanFilter.enhance,
+        ds.ScanFilter.auto => app.ScanFilter.auto,
+        ds.ScanFilter.enhance => app.ScanFilter.enhance,
         ds.ScanFilter.magicColor => app.ScanFilter.magic,
         ds.ScanFilter.shadowFree => app.ScanFilter.noShadow,
         ds.ScanFilter.grayscale => app.ScanFilter.gray,

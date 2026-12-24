@@ -13,7 +13,7 @@ Future<GalleryImportResult?> pickAndImportFromGallery(
   required ImagePicker picker,
   int? limit,
   bool initialAutoCrop = true,
-  ScanFilter initialFilter = ScanFilter.enhance,
+  ScanFilter initialFilter = ScanFilter.auto,
   bool preferIdCardBounds = false,
 }) async {
   final List<String> paths;
