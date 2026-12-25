@@ -54,6 +54,40 @@ void main() {
     expect((q[2] - const Offset(1, 1)).distance, lessThan(1e-9));
   });
 
+  group('skew estimate', () {
+    // a page of text-like bars, every line tilted by [deg] degrees
+    (Uint8List, int, int) page(double deg) {
+      const w = 600, h = 800;
+      final p = Uint8List(w * h * 4)..fillRange(0, w * h * 4, 255);
+      final k = math.tan(deg * math.pi / 180);
+      for (var line = 0; line < 30; line++) {
+        for (var x = 50; x < w - 50; x++) {
+          if ((x ~/ 9) % 5 == 4) continue; // word gaps
+          final y = 60 + line * 22 + ((x - w / 2) * k).round();
+          for (var dy = 0; dy < 4; dy++) {
+            final yy = y + dy;
+            if (yy < 0 || yy >= h) continue;
+            final i = (yy * w + x) * 4;
+            p[i] = p[i + 1] = p[i + 2] = 40;
+          }
+        }
+      }
+      return (p, w, h);
+    }
+
+    test('finds a 2 degree tilt in either direction', () {
+      expect(estimateSkew(page(2.0))!, closeTo(2.0, 0.3));
+      expect(estimateSkew(page(-1.5))!, closeTo(-1.5, 0.3));
+    });
+
+    test('a level page, or an empty one, is left alone', () {
+      expect(estimateSkew(page(0.0)), isNull);
+      expect(estimateSkew(page(0.3)), isNull);
+      final blank = (Uint8List(600 * 800 * 4)..fillRange(0, 600 * 800 * 4, 255), 600, 800);
+      expect(estimateSkew(blank), isNull);
+    });
+  });
+
   group('straightened page proportions', () {
     // A flat page photographed by a pinhole camera (focal 0.75 × long side,
     // centre in the middle), tilted [tilt] degrees about its horizontal axis.
