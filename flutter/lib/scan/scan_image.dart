@@ -219,8 +219,112 @@ Future<ui.Image> warpQuad(ui.Image img, List<Offset> quad, {int maxSide = 1 << 3
   return rec.endRecording().toImage(ow, oh);
 }
 
+/// [img] turned by [rad] (clockwise) about its centre on a white sheet of the
+/// same size.
+Future<ui.Image> _rotateAbout(ui.Image img, double rad) async {
+  final w = img.width.toDouble(), h = img.height.toDouble();
+  final rec = ui.PictureRecorder();
+  final canvas = Canvas(rec);
+  canvas.drawRect(Rect.fromLTWH(0, 0, w, h), Paint()..color = Colors.white);
+  canvas.translate(w / 2, h / 2);
+  canvas.rotate(rad);
+  canvas.translate(-w / 2, -h / 2);
+  canvas.drawImage(img, Offset.zero, Paint()..filterQuality = FilterQuality.high);
+  return rec.endRecording().toImage(img.width, img.height);
+}
+
+/// How far the text lines of a page still run off level, in degrees
+/// (positive: they run down to the right), or null when the page is level
+/// enough (under 0.5°), has no clear text lines, or is tilted beyond 6°.
+/// Projection profile: the angle at which the dark pixels pile up into the
+/// sharpest rows. A level page is left alone (CamScanner's own output
+/// measures 0.0–0.35°, the uncorrected import 1.7–2.0°).
+double? estimateSkew((Uint8List, int, int) a) {
+  final (rgba, w, h) = a;
+  final f = math.max(1, w ~/ 520);
+  final gw = w ~/ f, gh = h ~/ f;
+  if (gw < 60 || gh < 60) return null;
+  final gray = Uint8List(gw * gh);
+  for (var y = 0; y < gh; y++) {
+    for (var x = 0; x < gw; x++) {
+      var sum = 0;
+      for (var dy = 0; dy < f; dy++) {
+        final row = ((y * f + dy) * w + x * f) * 4;
+        for (var dx = 0; dx < f; dx++) {
+          final o = row + dx * 4;
+          sum += (rgba[o] * 77 + rgba[o + 1] * 150 + rgba[o + 2] * 29) >> 8;
+        }
+      }
+      gray[y * gw + x] = sum ~/ (f * f);
+    }
+  }
+  // local mean over a 15x15 window (integral image)
+  final iw = gw + 1;
+  final integral = Int32List(iw * (gh + 1));
+  for (var y = 0; y < gh; y++) {
+    var run = 0;
+    for (var x = 0; x < gw; x++) {
+      run += gray[y * gw + x];
+      integral[(y + 1) * iw + x + 1] = integral[y * iw + x + 1] + run;
+    }
+  }
+  const r = 7;
+  final xs = <int>[], ys = <int>[];
+  for (var y = 0; y < gh; y++) {
+    final y0 = math.max(0, y - r), y1 = math.min(gh, y + r + 1);
+    for (var x = 0; x < gw; x++) {
+      final x0 = math.max(0, x - r), x1 = math.min(gw, x + r + 1);
+      final sum = integral[y1 * iw + x1] - integral[y0 * iw + x1] - integral[y1 * iw + x0] + integral[y0 * iw + x0];
+      final mean = sum / ((x1 - x0) * (y1 - y0));
+      if (gray[y * gw + x] < mean - 18) {
+        xs.add(x);
+        ys.add(y);
+      }
+    }
+  }
+  if (xs.length < 400) return null;
+  final cx = gw / 2, cy = gh / 2;
+  final bins = math.sqrt(gw * gw + gh * gh).ceil() + 4;
+  double score(double deg) {
+    final rad = deg * math.pi / 180, c = math.cos(rad), s = math.sin(rad);
+    final hist = List<int>.filled(bins, 0);
+    for (var i = 0; i < xs.length; i++) {
+      final yp = ((ys[i] - cy) * c - (xs[i] - cx) * s + bins / 2).floor();
+      if (yp >= 0 && yp < bins) hist[yp]++;
+    }
+    var sum = 0.0;
+    for (final v in hist) {
+      sum += v * v;
+    }
+    return sum;
+  }
+
+  const span = 6.0;
+  final coarse = <double>[for (var a = -span; a <= span + 1e-9; a += .25) a];
+  final cs = [for (final a in coarse) score(a)];
+  var best = 0;
+  for (var i = 1; i < cs.length; i++) {
+    if (cs[i] > cs[best]) best = i;
+  }
+  if (best == 0 || best == cs.length - 1) return null; // tilted beyond the search range: not a text page
+  var angle = coarse[best], top = cs[best];
+  for (var a = coarse[best] - .25; a <= coarse[best] + .25 + 1e-9; a += .05) {
+    final sc = score(a);
+    if (sc > top) {
+      top = sc;
+      angle = a;
+    }
+  }
+  final sorted = [...cs]..sort();
+  final median = sorted[sorted.length ~/ 2];
+  // a clear peak, and clearly sharper than the page as it is now
+  if (top / median < 1.3 || top / score(0) < 1.10) return null;
+  return angle.abs() < 0.5 ? null : angle;
+}
+
 /// Fully processed page (rotate, crop, filter) as RGBA.
-Future<(Uint8List, int, int)> renderScan(ScanImage s, {int maxSide = 2400, ScanFilter? filter, bool adjust = true}) async {
+Future<(Uint8List, int, int)> renderScan(ScanImage s,
+    {int maxSide = 2400, ScanFilter? filter, bool adjust = true, bool straighten = true}) async {
   final q = s.quad;
   // The page is only part of the photo: read the photo bigger so the
   // straightened page itself gets the full resolution (sharper text).
@@ -238,7 +342,18 @@ Future<(Uint8List, int, int)> renderScan(ScanImage s, {int maxSide = 2400, ScanF
     t.dispose();
     t = warped;
   }
-  final rgba = await imageToRgba(t);
+  var rgba = await imageToRgba(t);
+  // CamScanner turns a page whose text still runs a degree or two off level
+  // (the four corners are never exact) until it is straight.
+  if (straighten && maxSide >= 900) {
+    final tilt = await compute(estimateSkew, (rgba, t.width, t.height));
+    if (tilt != null) {
+      final turned = await _rotateAbout(t, -tilt * math.pi / 180);
+      t.dispose();
+      t = turned;
+      rgba = await imageToRgba(t);
+    }
+  }
   final w = t.width, h = t.height;
   t.dispose();
   final f = filter ?? s.filter;
@@ -247,8 +362,9 @@ Future<(Uint8List, int, int)> renderScan(ScanImage s, {int maxSide = 2400, ScanF
   return (await compute(applyScanAdjust, (filtered, w, h, s.contrast, s.brightness, s.details)), w, h);
 }
 
-Future<ui.Image> renderScanImage(ScanImage s, {int maxSide = 1400, ScanFilter? filter, bool adjust = true}) async {
-  final (rgba, w, h) = await renderScan(s, maxSide: maxSide, filter: filter, adjust: adjust);
+Future<ui.Image> renderScanImage(ScanImage s,
+    {int maxSide = 1400, ScanFilter? filter, bool adjust = true, bool straighten = true}) async {
+  final (rgba, w, h) = await renderScan(s, maxSide: maxSide, filter: filter, adjust: adjust, straighten: straighten);
   return rgbaToImage(rgba, w, h);
 }
 

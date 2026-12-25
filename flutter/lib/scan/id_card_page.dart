@@ -217,7 +217,7 @@ class _IdCardPageState extends State<IdCardPage> {
     if (s == null) return null;
     final c = _rendered[s];
     if (c != null && c.$1 == s.version && c.$2 == _filter) return c.$3;
-    final img = await renderScanImage(s, maxSide: 1800, filter: _filter);
+    final img = await renderScanImage(s, maxSide: 1800, filter: _filter, straighten: false);
     // Old image may still be on screen this frame; free it when the page closes.
     final old = _rendered[s];
     if (old != null) _garbage.add(old.$3);
